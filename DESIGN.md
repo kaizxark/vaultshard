@@ -33,6 +33,12 @@ typography:
     fontWeight: 600
     lineHeight: 1.35
     letterSpacing: "-0.025em"
+  wordmark:
+    fontFamily: "Geist, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: 1.35
+    letterSpacing: "-0.025em"
   metric:
     fontFamily: "Geist Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
     fontSize: "1.25rem"
