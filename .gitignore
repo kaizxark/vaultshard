@@ -19,4 +19,5 @@ next-env.d.ts
 .DS_Store
 tsconfig.tsbuildinfo
 supabase/.temp
+/VaultShard_Project_Report.pdf
 
