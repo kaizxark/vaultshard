@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, FileUp, Loader2, ShieldCheck } from "lucide-react";
 import { uploadFileInChunks, type ChunkUploadProgress } from "@/lib/client-chunker";
 import { formatBytes, formatShortHash } from "@/lib/format";
@@ -21,6 +21,23 @@ export function UploadDropzone({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [replicationFactor, setReplicationFactor] = useState<number>(2);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("vaultshard_rep");
+      if (saved && ["2", "3", "4"].includes(saved)) {
+        setReplicationFactor(Number(saved));
+      }
+    } catch {
+      // Ignore
+    }
+    const handler = (ev: Event) => {
+      const val = (ev as CustomEvent<number>).detail;
+      if (val >= 2 && val <= 4) setReplicationFactor(val);
+    };
+    window.addEventListener("vaultshard:rep-change", handler);
+    return () => window.removeEventListener("vaultshard:rep-change", handler);
+  }, []);
   const [chunkSizeBytes, setChunkSizeBytes] = useState<number>(262144);
   const [versionNotes, setVersionNotes] = useState("");
   const [isPublicDemo, setIsPublicDemo] = useState(isDemoUser);

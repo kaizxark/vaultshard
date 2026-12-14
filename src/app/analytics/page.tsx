@@ -194,7 +194,17 @@ export default function AnalyticsPage() {
                         : s.operation === "download"
                           ? "#0F766E"
                           : "#92400E";
-                    const showLabel = slotW >= 42 || idx % 2 === 0;
+                    const isPeakOrRecovery =
+                      Number(s.duration_ms) === maxMs ||
+                      s.operation === "recovery" ||
+                      Number(s.duration_ms) >= maxMs * 0.5;
+                    const prevHigh =
+                      idx > 0 &&
+                      (Number(arr[idx - 1].duration_ms) === maxMs ||
+                        arr[idx - 1].operation === "recovery" ||
+                        Number(arr[idx - 1].duration_ms) >= maxMs * 0.5);
+                    const showLabel =
+                      isPeakOrRecovery || (idx % 2 === 0 && !prevHigh);
                     return (
                       <g key={s.sample_id}>
                         <title>{`${s.operation.toUpperCase()}: ${s.duration_ms} ms (${s.throughput_kbps} KB/s)`}</title>

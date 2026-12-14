@@ -71,38 +71,37 @@ export function TopologyMap({
             </div>
           </div>
 
-          {/* Authored SVG Rack Interconnect */}
-          <div className="px-4 pt-2 pb-1 bg-[var(--bg-surface)]">
+          {/* Authored 2-Column Rack Trunk Interconnect aligned to the 2x2 grid */}
+          <div className="px-4 pt-1 pb-0 bg-[var(--bg-surface)]">
             <svg
-              viewBox="0 0 640 28"
-              className="w-full h-7 hidden sm:block"
+              viewBox="0 0 640 24"
+              className="w-full h-6 hidden sm:block"
               aria-hidden="true"
             >
-              <line x1="320" y1="0" x2="320" y2="12" stroke="#1D4ED8" strokeWidth="1.5" />
-              <line x1="80" y1="12" x2="560" y2="12" stroke="#CBD5E1" strokeWidth="1.5" />
-              {nodes.slice(0, 4).map((n, idx) => {
-                const x = 80 + idx * 160;
-                const healthy = n.status === "healthy";
-                return (
-                  <g key={n.node_id}>
-                    <line
-                      x1={x}
-                      y1="12"
-                      x2={x}
-                      y2="28"
-                      stroke={healthy ? "#0F766E" : "#B91C1C"}
-                      strokeWidth="1.5"
-                      strokeDasharray={healthy ? undefined : "3 3"}
-                    />
-                    <circle
-                      cx={x}
-                      cy="12"
-                      r="3"
-                      fill={healthy ? "#1D4ED8" : "#B91C1C"}
-                    />
-                  </g>
-                );
-              })}
+              <line x1="320" y1="0" x2="320" y2="10" stroke="#1D4ED8" strokeWidth="1.5" />
+              <line x1="160" y1="10" x2="480" y2="10" stroke="#CBD5E1" strokeWidth="1.5" />
+              {[
+                { x: 160, healthy: (nodes[0]?.status ?? "healthy") === "healthy" && (nodes[2]?.status ?? "healthy") === "healthy" },
+                { x: 480, healthy: (nodes[1]?.status ?? "healthy") === "healthy" && (nodes[3]?.status ?? "healthy") === "healthy" },
+              ].map((col, idx) => (
+                <g key={idx}>
+                  <line
+                    x1={col.x}
+                    y1="10"
+                    x2={col.x}
+                    y2="24"
+                    stroke={col.healthy ? "#0F766E" : "#B91C1C"}
+                    strokeWidth="1.5"
+                    strokeDasharray={col.healthy ? undefined : "3 3"}
+                  />
+                  <circle
+                    cx={col.x}
+                    cy="10"
+                    r="3"
+                    fill={col.healthy ? "#1D4ED8" : "#B91C1C"}
+                  />
+                </g>
+              ))}
             </svg>
           </div>
 

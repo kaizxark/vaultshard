@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -47,6 +47,28 @@ export function ShellLayout({
 }: ShellLayoutProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [replicationPref, setReplicationPref] = useState<number>(2);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("vaultshard_rep");
+      if (saved && ["2", "3", "4"].includes(saved)) {
+        setReplicationPref(Number(saved));
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  function updateReplicationPref(val: number) {
+    setReplicationPref(val);
+    try {
+      window.localStorage.setItem("vaultshard_rep", String(val));
+      window.dispatchEvent(new CustomEvent("vaultshard:rep-change", { detail: val }));
+    } catch {
+      // Ignore
+    }
+  }
 
   const activeNodes = snapshot?.summary.activeNodes ?? 0;
   const totalNodes = snapshot?.nodes.length ?? 4;
@@ -153,7 +175,7 @@ export function ShellLayout({
           })}
         </nav>
 
-        {/* Live Storage Nodes Quick Readout (flat hairline ledger) */}
+        {/* Live Storage Nodes Quick Readout */}
         <div className="p-3 border-t border-[var(--border-hairline)] space-y-2.5">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--ink-secondary)]">
             <span>Storage Nodes</span>
@@ -220,21 +242,21 @@ export function ShellLayout({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Operational Bar */}
-        <header className="h-[52px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-4 lg:px-6 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="h-[52px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-1.5 rounded border border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              className="lg:hidden p-1.5 rounded border border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] shrink-0"
               aria-label="Open navigation"
             >
               <Menu className="w-4 h-4" strokeWidth={1.75} />
             </button>
-            <h1 className="text-[16px] sm:text-[17px] font-semibold tracking-tight text-[var(--ink-primary)] truncate">
+            <h1 className="text-[14.5px] sm:text-[17px] font-semibold tracking-tight text-[var(--ink-primary)] whitespace-nowrap truncate">
               {title}
             </h1>
             <span
-              className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 rounded border px-1.5 sm:px-2 py-0.5 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 ${
                 allHealthy
                   ? "bg-[var(--ok-bg)] text-[var(--ok)] border-[var(--ok-border)]"
                   : "bg-[var(--warn-bg)] text-[var(--warn)] border-[var(--warn-border)]"
@@ -245,14 +267,31 @@ export function ShellLayout({
                   allHealthy ? "bg-[var(--ok)]" : "bg-[var(--warn)]"
                 }`}
               />
-              <span>
+              <span className="font-mono tabular-nums">
                 {activeNodes}/{totalNodes}
-                <span className="hidden sm:inline"> Nodes Online</span>
               </span>
+              <span className="hidden sm:inline">Nodes Online</span>
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <label
+              className="hidden xl:inline-flex items-center gap-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-1 text-xs text-[var(--ink-secondary)]"
+              title="Default replication factor for new uploads"
+            >
+              <span>Target</span>
+              <select
+                aria-label="Default replication factor"
+                value={replicationPref}
+                onChange={(e) => updateReplicationPref(Number(e.target.value))}
+                className="bg-transparent font-mono text-xs font-medium text-[var(--ink-primary)] focus:outline-none"
+              >
+                <option value={2}>R=2</option>
+                <option value={3}>R=3</option>
+                <option value={4}>R=4</option>
+              </select>
+            </label>
+
             {snapshot?.currentUser && (
               <Link
                 href="/auth"
@@ -278,12 +317,12 @@ export function ShellLayout({
               <button
                 type="button"
                 onClick={onRefresh}
-                className="inline-flex items-center gap-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] transition-colors"
+                className="inline-flex items-center gap-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 sm:px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] transition-colors"
                 title="Refresh cluster state"
                 aria-label="Refresh cluster state"
               >
                 <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span className="hidden sm:inline">Refresh</span>
+                <span className="hidden md:inline">Refresh</span>
               </button>
             )}
 
@@ -292,13 +331,16 @@ export function ShellLayout({
                 type="button"
                 onClick={onAudit}
                 disabled={auditing}
-                className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60 transition-colors"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${auditing ? "animate-spin" : ""}`}
                   strokeWidth={1.75}
                 />
-                <span>{auditing ? "Healing…" : "Audit & Heal"}</span>
+                <span className="sm:hidden">{auditing ? "…" : "Heal"}</span>
+                <span className="hidden sm:inline">
+                  {auditing ? "Healing…" : "Audit & Heal"}
+                </span>
               </button>
             )}
 
