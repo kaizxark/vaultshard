@@ -30,7 +30,8 @@ interface MatrixRow {
 }
 
 export default function FaultLabPage() {
-  const { snapshot, auditing, refresh, toggleNodeStatus, runHealthAudit } = useCluster();
+  const { snapshot, loading, error, auditing, refresh, toggleNodeStatus, runHealthAudit } =
+    useCluster();
   const [matrix, setMatrix] = useState<MatrixRow[]>([]);
   const [busyNode, setBusyNode] = useState<string | null>(null);
   const [rebalancing, setRebalancing] = useState(false);
@@ -171,6 +172,12 @@ export default function FaultLabPage() {
       onAudit={handleRecover}
       auditing={auditing}
     >
+      {error && (
+        <div className="rounded-md border border-[var(--crit-border)] bg-[var(--crit-bg)] px-4 py-3 text-xs text-[var(--crit)]">
+          {error}
+        </div>
+      )}
+
       {banner && (
         <div
           className={`rounded-md border px-4 py-2.5 text-xs flex items-center justify-between gap-3 ${
@@ -237,7 +244,14 @@ export default function FaultLabPage() {
 
       {/* 4 Storage Node Switchboard */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {(snapshot?.nodes ?? []).map((node) => {
+        {loading && !snapshot
+          ? Array.from({ length: 4 }).map((_, i) => (
+              <div
+                key={i}
+                className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 h-36 animate-pulse"
+              />
+            ))
+          : (snapshot?.nodes ?? []).map((node) => {
           const isHealthy = node.status === "healthy";
           return (
             <div

@@ -65,10 +65,10 @@ export default function OverviewPage() {
       )}
 
       {/* 4-Column Hairline Telemetry Ledger */}
-      <section className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
+      <section className="rounded-md border border-[var(--border-hairline)] bg-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden">
         {loading && !snapshot ? (
           Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="p-4 space-y-2 animate-pulse">
+            <div key={i} className="bg-[var(--bg-surface)] p-4 space-y-2 animate-pulse">
               <div className="h-3 w-24 rounded bg-[var(--bg-rail)]" />
               <div className="h-6 w-20 rounded bg-[var(--bg-rail)]" />
               <div className="h-3 w-32 rounded bg-[var(--bg-rail)]" />
@@ -76,53 +76,66 @@ export default function OverviewPage() {
           ))
         ) : (
           <>
-            <div className="p-4 space-y-1">
+            <div className="bg-[var(--bg-surface)] p-4 space-y-1">
               <div className="text-xs font-medium text-[var(--ink-secondary)]">
                 Logical Data Stored
               </div>
               <div className="text-xl font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
                 {formatBytes(snapshot?.summary.logicalBytes ?? 0)}
               </div>
-              <div className="text-xs text-[var(--ink-muted)] font-mono tabular-nums">
-                {snapshot?.summary.totalFiles ?? 0} files · {snapshot?.summary.totalVersions ?? 0} versions
+              <div className="text-xs text-[var(--ink-muted)] tabular-nums">
+                <span className="font-mono">{snapshot?.summary.totalFiles ?? 0}</span> files ·{" "}
+                <span className="font-mono">{snapshot?.summary.totalVersions ?? 0}</span> versions
               </div>
             </div>
 
-            <div className="p-4 space-y-1">
+            <div className="bg-[var(--bg-surface)] p-4 space-y-1">
               <div className="text-xs font-medium text-[var(--ink-secondary)]">
                 Physical Replicated Storage
               </div>
               <div className="text-xl font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
                 {formatBytes(snapshot?.summary.physicalBytes ?? 0)}
               </div>
-              <div className="text-xs text-[var(--ink-muted)] font-mono tabular-nums">
-                {snapshot?.summary.replicationOverheadRatio ?? 0}x factor ·{" "}
-                {snapshot?.summary.totalActiveReplicas ?? 0} active replicas
+              <div className="text-xs text-[var(--ink-muted)] tabular-nums">
+                <span className="font-mono">
+                  {snapshot?.summary.replicationOverheadRatio ?? 0}x
+                </span>{" "}
+                factor ·{" "}
+                <span className="font-mono">
+                  {snapshot?.summary.totalActiveReplicas ?? 0}
+                </span>{" "}
+                active replicas
               </div>
             </div>
 
-            <div className="p-4 space-y-1">
+            <div className="bg-[var(--bg-surface)] p-4 space-y-1">
               <div className="text-xs font-medium text-[var(--ink-secondary)]">
                 Chunk Integrity Rate
               </div>
               <div className="text-xl font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
                 {snapshot?.summary.integrityRatePct ?? 100}%
               </div>
-              <div className="text-xs text-[var(--ink-muted)] font-mono tabular-nums">
-                {snapshot?.summary.totalChunks ?? 0} chunks ·{" "}
-                {snapshot?.summary.underReplicatedChunks ?? 0} under-replicated
+              <div className="text-xs text-[var(--ink-muted)] tabular-nums">
+                <span className="font-mono">{snapshot?.summary.totalChunks ?? 0}</span> chunks ·{" "}
+                <span className="font-mono">
+                  {snapshot?.summary.underReplicatedChunks ?? 0}
+                </span>{" "}
+                under-replicated
               </div>
             </div>
 
-            <div className="p-4 space-y-1">
+            <div className="bg-[var(--bg-surface)] p-4 space-y-1">
               <div className="text-xs font-medium text-[var(--ink-secondary)]">
-                Mean Retrieval Latency
+                Mean Download Latency
               </div>
               <div className="text-xl font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
                 {snapshot?.summary.avgRetrievalMs ?? 0} ms
               </div>
-              <div className="text-xs text-[var(--ink-muted)] font-mono tabular-nums">
-                Avg throughput {snapshot?.summary.avgThroughputKbps ?? 0} KB/s
+              <div className="text-xs text-[var(--ink-muted)] tabular-nums">
+                All-op throughput{" "}
+                <span className="font-mono">
+                  {snapshot?.summary.avgThroughputKbps ?? 0} KB/s
+                </span>
               </div>
             </div>
           </>
@@ -140,7 +153,7 @@ export default function OverviewPage() {
 
       {/* Upload + Recent Vault Ledger + Telemetry Stream */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <div className="xl:col-span-7 space-y-5">
+        <div id="ingest" className="xl:col-span-7 space-y-5">
           <UploadDropzone
             isDemoUser={snapshot?.currentUser.isDemo ?? true}
             onComplete={refresh}

@@ -9,6 +9,7 @@ import {
   FolderKanban,
   LayoutGrid,
   Menu,
+  Plus,
   RefreshCw,
   ShieldAlert,
   UserCheck,
@@ -53,7 +54,6 @@ export function ShellLayout({
 
   return (
     <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      {/* Mobile rail backdrop */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/25 lg:hidden"
@@ -63,7 +63,7 @@ export function ShellLayout({
 
       {/* Left Navigation Rail */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-[232px] shrink-0 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-[228px] shrink-0 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -153,7 +153,7 @@ export function ShellLayout({
           })}
         </nav>
 
-        {/* Live Storage Nodes Quick Readout */}
+        {/* Live Storage Nodes Quick Readout (flat hairline ledger) */}
         <div className="p-3 border-t border-[var(--border-hairline)] space-y-2.5">
           <div className="flex items-center justify-between text-xs font-medium text-[var(--ink-secondary)]">
             <span>Storage Nodes</span>
@@ -162,17 +162,14 @@ export function ShellLayout({
             </span>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] divide-y divide-[var(--border-hairline)]">
             {(snapshot?.nodes ?? []).map((node) => {
               const pct =
                 node.capacity_bytes > 0
                   ? Math.min(100, (node.used_storage / node.capacity_bytes) * 100)
                   : 0;
               return (
-                <div
-                  key={node.node_id}
-                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5"
-                >
+                <div key={node.node_id} className="px-2.5 py-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="flex items-center gap-1.5 font-mono text-[11.5px] font-medium text-[var(--ink-primary)] truncate">
                       <span
@@ -209,7 +206,7 @@ export function ShellLayout({
             href="/api/metrics"
             target="_blank"
             rel="noreferrer"
-            className="flex items-center justify-between rounded border border-[var(--border-hairline)] bg-white/70 px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--accent)] hover:border-[var(--border-strong)] transition-colors"
+            className="flex items-center justify-between rounded border border-[var(--border-hairline)] bg-white/80 px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:text-[var(--accent)] hover:border-[var(--border-strong)] transition-colors"
           >
             <span className="flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -223,8 +220,8 @@ export function ShellLayout({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Operational Bar */}
-        <header className="h-[52px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-[52px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-4 lg:px-6 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -233,11 +230,11 @@ export function ShellLayout({
             >
               <Menu className="w-4 h-4" strokeWidth={1.75} />
             </button>
-            <h1 className="text-[15px] font-semibold tracking-tight text-[var(--ink-primary)] truncate">
+            <h1 className="text-[16px] sm:text-[17px] font-semibold tracking-tight text-[var(--ink-primary)] truncate">
               {title}
             </h1>
             <span
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${
                 allHealthy
                   ? "bg-[var(--ok-bg)] text-[var(--ok)] border-[var(--ok-border)]"
                   : "bg-[var(--warn-bg)] text-[var(--warn)] border-[var(--warn-border)]"
@@ -248,7 +245,10 @@ export function ShellLayout({
                   allHealthy ? "bg-[var(--ok)]" : "bg-[var(--warn)]"
                 }`}
               />
-              {activeNodes}/{totalNodes} Nodes Online
+              <span>
+                {activeNodes}/{totalNodes}
+                <span className="hidden sm:inline"> Nodes Online</span>
+              </span>
             </span>
           </div>
 
@@ -266,12 +266,21 @@ export function ShellLayout({
               </Link>
             )}
 
+            <Link
+              href={pathname === "/" ? "#ingest" : "/files"}
+              className="hidden sm:inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:border-[var(--accent)] transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+              <span>Upload File</span>
+            </Link>
+
             {onRefresh && (
               <button
                 type="button"
                 onClick={onRefresh}
                 className="inline-flex items-center gap-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] transition-colors"
                 title="Refresh cluster state"
+                aria-label="Refresh cluster state"
               >
                 <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span className="hidden sm:inline">Refresh</span>

@@ -193,6 +193,7 @@ export default function FilesPage() {
                               href={`/api/files/${file.file_id}/download`}
                               className="inline-flex items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--ink-primary)] hover:border-[var(--accent)]"
                               title="Download & verify SHA-256"
+                              aria-label={`Download ${file.filename}`}
                             >
                               <Download className="w-3 h-3" strokeWidth={1.75} />
                             </a>
@@ -202,6 +203,7 @@ export default function FilesPage() {
                               onClick={() => handleDelete(file.file_id, file.filename)}
                               className="inline-flex items-center gap-1 rounded border border-[var(--crit-border)] bg-[var(--crit-bg)] px-2 py-1 text-[11.5px] text-[var(--crit)] hover:bg-red-100 disabled:opacity-50"
                               title="Delete file and all chunk replicas"
+                              aria-label={`Delete ${file.filename}`}
                             >
                               <Trash2 className="w-3 h-3" strokeWidth={1.75} />
                             </button>

@@ -44,15 +44,15 @@ export function TopologyMap({
             Orchestrator routes SHA-256 chunks across four independent regional storage pools.
           </p>
         </div>
-        <span className="text-xs font-mono text-[var(--ink-muted)]">
-          Click any node to inspect score &amp; simulate outage
+        <span className="text-xs text-[var(--ink-muted)]">
+          Select a node slot to inspect weights or simulate outage
         </span>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-[var(--border-hairline)]">
-        {/* Topology Grid + Orchestrator Connection Graph */}
-        <div className="xl:col-span-8 p-4 space-y-4">
-          <div className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        {/* Hairline Rack Bus + 4 Node Slots */}
+        <div className="xl:col-span-8 flex flex-col">
+          <div className="px-4 py-3 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="h-8 w-8 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--accent)]">
                 <Server className="w-4 h-4" strokeWidth={1.75} />
@@ -62,7 +62,7 @@ export function TopologyMap({
                   VaultShard Storage Orchestrator
                 </div>
                 <div className="text-[11.5px] font-mono text-[var(--ink-secondary)]">
-                  Weighted Scorer (0.35 Free + 0.25 Headroom + 0.20 Latency + 0.20 Anti-Affinity)
+                  0.35 Free + 0.25 Headroom + 0.20 Latency + 0.20 Anti-Affinity
                 </div>
               </div>
             </div>
@@ -71,7 +71,43 @@ export function TopologyMap({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Authored SVG Rack Interconnect */}
+          <div className="px-4 pt-2 pb-1 bg-[var(--bg-surface)]">
+            <svg
+              viewBox="0 0 640 28"
+              className="w-full h-7 hidden sm:block"
+              aria-hidden="true"
+            >
+              <line x1="320" y1="0" x2="320" y2="12" stroke="#1D4ED8" strokeWidth="1.5" />
+              <line x1="80" y1="12" x2="560" y2="12" stroke="#CBD5E1" strokeWidth="1.5" />
+              {nodes.slice(0, 4).map((n, idx) => {
+                const x = 80 + idx * 160;
+                const healthy = n.status === "healthy";
+                return (
+                  <g key={n.node_id}>
+                    <line
+                      x1={x}
+                      y1="12"
+                      x2={x}
+                      y2="28"
+                      stroke={healthy ? "#0F766E" : "#B91C1C"}
+                      strokeWidth="1.5"
+                      strokeDasharray={healthy ? undefined : "3 3"}
+                    />
+                    <circle
+                      cx={x}
+                      cy="12"
+                      r="3"
+                      fill={healthy ? "#1D4ED8" : "#B91C1C"}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+
+          {/* Flat 2x2 Hairline Ledger Grid (no nested card borders) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-[var(--border-hairline)] border-t border-[var(--border-hairline)] flex-1">
             {nodes.map((node) => {
               const score = scoreMap.get(node.node_id);
               const pct =
@@ -88,12 +124,15 @@ export function TopologyMap({
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") setSelectedId(node.node_id);
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedId(node.node_id);
+                    }
                   }}
-                  className={`rounded border p-3 text-left transition-colors cursor-pointer ${
+                  className={`p-3.5 text-left transition-colors cursor-pointer ${
                     isSelected
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)]/35"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
+                      ? "bg-[var(--accent-soft)]/55 ring-1 ring-inset ring-[var(--accent)]"
+                      : "bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -131,7 +170,7 @@ export function TopologyMap({
                     </div>
                   </div>
 
-                  <div className="mt-3 pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between text-[11px] font-mono text-[var(--ink-muted)] tabular-nums">
+                  <div className="mt-3 pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between text-[11px] font-mono text-[var(--ink-muted)] tabular-nums">
                     <span>{node.region}</span>
                     <span>
                       Score {score ? score.total_score.toFixed(3) : Number(node.weight_score).toFixed(3)} · {node.latency_ms}ms
@@ -144,7 +183,7 @@ export function TopologyMap({
         </div>
 
         {/* Selected Node Inspector */}
-        <div className="xl:col-span-4 p-4 flex flex-col justify-between gap-4 bg-[var(--bg-subtle)]/50">
+        <div className="xl:col-span-4 p-4 flex flex-col justify-between gap-4 bg-[var(--bg-subtle)]/55">
           {selectedNode ? (
             <>
               <div className="space-y-3">
@@ -194,28 +233,31 @@ export function TopologyMap({
                 </dl>
 
                 {scoreMap.get(selectedNode.node_id) && (
-                  <div className="space-y-1.5">
-                    <div className="text-xs font-medium text-[var(--ink-primary)]">
-                      Allocation Score Breakdown
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-[var(--ink-primary)]">
+                        Allocation Score Breakdown
+                      </span>
+                      <span className="font-mono font-semibold text-[var(--accent)] tabular-nums">
+                        Total {scoreMap.get(selectedNode.node_id)!.total_score.toFixed(3)}
+                      </span>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-[11.5px] font-mono tabular-nums">
-                      <div className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 flex justify-between">
-                        <span className="text-[var(--ink-muted)]">Free (35%)</span>
-                        <span>{scoreMap.get(selectedNode.node_id)!.free_ratio_score.toFixed(2)}</span>
+                    <div className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] divide-y divide-[var(--border-hairline)] text-[11.5px] font-mono tabular-nums">
+                      <div className="px-2.5 py-1.5 flex justify-between">
+                        <span className="text-[var(--ink-muted)]">Free Capacity (35%)</span>
+                        <span>{scoreMap.get(selectedNode.node_id)!.free_ratio_score.toFixed(3)}</span>
                       </div>
-                      <div className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 flex justify-between">
+                      <div className="px-2.5 py-1.5 flex justify-between">
                         <span className="text-[var(--ink-muted)]">Headroom (25%)</span>
-                        <span>{scoreMap.get(selectedNode.node_id)!.headroom_score.toFixed(2)}</span>
+                        <span>{scoreMap.get(selectedNode.node_id)!.headroom_score.toFixed(3)}</span>
                       </div>
-                      <div className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 flex justify-between">
-                        <span className="text-[var(--ink-muted)]">Health (20%)</span>
-                        <span>{scoreMap.get(selectedNode.node_id)!.health_latency_score.toFixed(2)}</span>
+                      <div className="px-2.5 py-1.5 flex justify-between">
+                        <span className="text-[var(--ink-muted)]">Health &amp; Latency (20%)</span>
+                        <span>{scoreMap.get(selectedNode.node_id)!.health_latency_score.toFixed(3)}</span>
                       </div>
-                      <div className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 flex justify-between">
-                        <span className="text-[var(--ink-muted)]">Total</span>
-                        <span className="font-semibold text-[var(--accent)]">
-                          {scoreMap.get(selectedNode.node_id)!.total_score.toFixed(3)}
-                        </span>
+                      <div className="px-2.5 py-1.5 flex justify-between">
+                        <span className="text-[var(--ink-muted)]">Anti-Affinity (20%)</span>
+                        <span>{scoreMap.get(selectedNode.node_id)!.anti_affinity_score.toFixed(3)}</span>
                       </div>
                     </div>
                   </div>

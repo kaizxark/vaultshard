@@ -8,7 +8,7 @@ import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { useCluster } from "@/lib/use-cluster";
 
 export default function AnalyticsPage() {
-  const { snapshot, auditing, refresh, runHealthAudit } = useCluster();
+  const { snapshot, loading, error, auditing, refresh, runHealthAudit } = useCluster();
   const [metricsText, setMetricsText] = useState<string>("");
 
   useEffect(() => {
@@ -19,9 +19,9 @@ export default function AnalyticsPage() {
   }, [snapshot]);
 
   const nodes = snapshot?.nodes ?? [];
-  const maxUsed = Math.max(
+  const totalClusterUsed = Math.max(
     1,
-    ...nodes.map((n) => Number(n.used_storage))
+    nodes.reduce((sum, n) => sum + Number(n.used_storage), 0)
   );
   const samples = snapshot?.samples ?? [];
   const maxMs = Math.max(100, ...samples.map((s) => Number(s.duration_ms)));
@@ -36,67 +36,88 @@ export default function AnalyticsPage() {
       }}
       auditing={auditing}
     >
+      {error && (
+        <div className="rounded-md border border-[var(--crit-border)] bg-[var(--crit-bg)] px-4 py-3 text-xs text-[var(--crit)]">
+          {error}
+        </div>
+      )}
+
       {/* Top Ratio Summary */}
-      <section className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
-        <div className="p-4 space-y-1">
-          <div className="text-xs font-medium text-[var(--ink-secondary)]">
-            Logical vs Physical Footprint
-          </div>
-          <div className="text-lg font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
-            {formatBytes(snapshot?.summary.logicalBytes ?? 0)} →{" "}
-            {formatBytes(snapshot?.summary.physicalBytes ?? 0)}
-          </div>
-          <div className="text-xs text-[var(--ink-muted)] font-mono">
-            Effective redundancy factor {snapshot?.summary.replicationOverheadRatio ?? 0}x
-          </div>
-        </div>
+      <section className="rounded-md border border-[var(--border-hairline)] bg-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-3 gap-px overflow-hidden">
+        {loading && !snapshot ? (
+          Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="bg-[var(--bg-surface)] p-4 h-24 animate-pulse" />
+          ))
+        ) : (
+          <>
+            <div className="bg-[var(--bg-surface)] p-4 space-y-1">
+              <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                Logical vs Physical Footprint
+              </div>
+              <div className="text-lg font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
+                {formatBytes(snapshot?.summary.logicalBytes ?? 0)} →{" "}
+                {formatBytes(snapshot?.summary.physicalBytes ?? 0)}
+              </div>
+              <div className="text-xs text-[var(--ink-muted)]">
+                Effective redundancy factor{" "}
+                <span className="font-mono">
+                  {snapshot?.summary.replicationOverheadRatio ?? 0}x
+                </span>
+              </div>
+            </div>
 
-        <div className="p-4 space-y-1">
-          <div className="text-xs font-medium text-[var(--ink-secondary)]">
-            Cluster Replication Health
-          </div>
-          <div className="text-lg font-semibold font-mono tabular-nums text-[var(--ink-primary)] whitespace-nowrap">
-            {snapshot?.summary.totalActiveReplicas ?? 0} Active ·{" "}
-            {snapshot?.summary.totalOrphanedReplicas ?? 0} Orphaned ·{" "}
-            {snapshot?.summary.totalCorruptedReplicas ?? 0} Bad
-          </div>
-          <div className="text-xs text-[var(--ink-muted)] font-mono">
-            SHA-256 verification rate {snapshot?.summary.integrityRatePct ?? 100}%
-          </div>
-        </div>
+            <div className="bg-[var(--bg-surface)] p-4 space-y-1">
+              <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                Cluster Replication Health
+              </div>
+              <div className="text-lg font-semibold font-mono tabular-nums text-[var(--ink-primary)] whitespace-nowrap">
+                {snapshot?.summary.totalActiveReplicas ?? 0} Active ·{" "}
+                {snapshot?.summary.totalOrphanedReplicas ?? 0} Orphaned ·{" "}
+                {snapshot?.summary.totalCorruptedReplicas ?? 0} Bad
+              </div>
+              <div className="text-xs text-[var(--ink-muted)]">
+                SHA-256 verification rate{" "}
+                <span className="font-mono">
+                  {snapshot?.summary.integrityRatePct ?? 100}%
+                </span>
+              </div>
+            </div>
 
-        <div className="p-4 space-y-1">
-          <div className="text-xs font-medium text-[var(--ink-secondary)]">
-            Measured I/O Performance
-          </div>
-          <div className="text-lg font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
-            {snapshot?.summary.avgRetrievalMs ?? 0} ms avg ·{" "}
-            {snapshot?.summary.avgThroughputKbps ?? 0} KB/s
-          </div>
-          <div className="text-xs text-[var(--ink-muted)] font-mono">
-            Across {samples.length} recorded cluster transfer(s)
-          </div>
-        </div>
+            <div className="bg-[var(--bg-surface)] p-4 space-y-1">
+              <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                Measured I/O Performance
+              </div>
+              <div className="text-lg font-semibold font-mono tabular-nums text-[var(--ink-primary)]">
+                {snapshot?.summary.avgRetrievalMs ?? 0} ms download ·{" "}
+                {snapshot?.summary.avgThroughputKbps ?? 0} KB/s
+              </div>
+              <div className="text-xs text-[var(--ink-muted)]">
+                Download mean latency across{" "}
+                <span className="font-mono">{samples.length}</span> recorded transfers
+              </div>
+            </div>
+          </>
+        )}
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Per-Node Storage Distribution */}
+        {/* Per-Node Storage Share Distribution */}
         <section className="lg:col-span-6 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-4">
           <div>
             <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
-              Storage Distribution Across Nodes
+              Cluster Storage Share by Node
             </h2>
             <p className="text-xs text-[var(--ink-secondary)] mt-0.5">
-              Relative physical chunk allocation across all four regional pools.
+              Each node&apos;s percentage share of total replicated cluster bytes alongside pool capacity usage.
             </p>
           </div>
 
           <div className="space-y-3">
             {nodes.map((node) => {
-              const relPct = Math.min(
-                100,
-                (Number(node.used_storage) / maxUsed) * 100
-              );
+              const sharePct =
+                totalClusterUsed > 0
+                  ? (Number(node.used_storage) / totalClusterUsed) * 100
+                  : 0;
               const capPct =
                 node.capacity_bytes > 0
                   ? ((node.used_storage / node.capacity_bytes) * 100).toFixed(3)
@@ -104,7 +125,7 @@ export default function AnalyticsPage() {
 
               return (
                 <div key={node.node_id} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-semibold text-[var(--ink-primary)]">
                         {node.node_id}
@@ -112,7 +133,7 @@ export default function AnalyticsPage() {
                       <StatusBadge status={node.status} />
                     </div>
                     <span className="font-mono text-[11.5px] text-[var(--ink-secondary)] tabular-nums">
-                      {formatBytes(node.used_storage)} ({capPct}% of{" "}
+                      {sharePct.toFixed(1)}% share · {formatBytes(node.used_storage)} ({capPct}% of{" "}
                       {formatBytes(node.capacity_bytes)})
                     </span>
                   </div>
@@ -124,7 +145,7 @@ export default function AnalyticsPage() {
                           : "bg-[var(--crit)]"
                       }`}
                       style={{
-                        width: `${Math.max(node.used_storage > 0 ? 4 : 0, relPct)}%`,
+                        width: `${Math.max(node.used_storage > 0 ? 3 : 0, Math.min(100, sharePct))}%`,
                       }}
                     />
                   </div>
@@ -151,48 +172,54 @@ export default function AnalyticsPage() {
             </div>
           ) : (
             <div className="space-y-3">
-              {/* Hairline SVG Bar Plot */}
               <svg
-                viewBox="0 0 560 150"
+                viewBox="0 0 560 156"
                 className="w-full h-36 border border-[var(--border-hairline)] rounded bg-[var(--bg-subtle)]"
                 role="img"
                 aria-label="Observed operation latency bar chart"
               >
-                <line x1="16" y1="126" x2="544" y2="126" stroke="#CBD5E1" strokeWidth="1" />
+                <line x1="16" y1="132" x2="544" y2="132" stroke="#CBD5E1" strokeWidth="1" />
                 {samples
                   .slice(0, 14)
                   .reverse()
                   .map((s, idx, arr) => {
                     const slotW = 528 / Math.max(1, arr.length);
-                    const barW = Math.min(24, slotW * 0.62);
-                    const h = Math.max(6, (Number(s.duration_ms) / maxMs) * 96);
+                    const barW = Math.min(22, slotW * 0.56);
+                    const h = Math.max(6, (Number(s.duration_ms) / maxMs) * 94);
                     const x = 16 + idx * slotW + (slotW - barW) / 2;
-                    const y = 126 - h;
+                    const y = 132 - h;
                     const fill =
                       s.operation === "upload"
                         ? "#1D4ED8"
                         : s.operation === "download"
                           ? "#0F766E"
-                          : "#B45309";
+                          : "#92400E";
+                    const showLabel = slotW >= 42 || idx % 2 === 0;
                     return (
                       <g key={s.sample_id}>
+                        <title>{`${s.operation.toUpperCase()}: ${s.duration_ms} ms (${s.throughput_kbps} KB/s)`}</title>
                         <rect x={x} y={y} width={barW} height={h} rx="2" fill={fill} />
-                        <text
-                          x={x + barW / 2}
-                          y={y - 4}
-                          textAnchor="middle"
-                          fontSize="9"
-                          fill="#475569"
-                          fontFamily="monospace"
-                        >
-                          {s.duration_ms}ms
-                        </text>
+                        {showLabel && (
+                          <text
+                            x={x + barW / 2}
+                            y={y - 5}
+                            textAnchor="middle"
+                            fontSize="8.5"
+                            fill="#334155"
+                            style={{
+                              fontFamily:
+                                "var(--font-geist-mono), ui-monospace, monospace",
+                            }}
+                          >
+                            {s.duration_ms}ms
+                          </text>
+                        )}
                       </g>
                     );
                   })}
               </svg>
 
-              <div className="flex items-center gap-4 text-[11px] font-mono text-[var(--ink-secondary)]">
+              <div className="flex items-center gap-4 text-[11px] font-medium text-[var(--ink-secondary)]">
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-xs bg-[#1D4ED8]" /> Upload
                 </span>
@@ -200,7 +227,7 @@ export default function AnalyticsPage() {
                   <span className="h-2 w-2 rounded-xs bg-[#0F766E]" /> Download
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-xs bg-[#B45309]" /> Recovery
+                  <span className="h-2 w-2 rounded-xs bg-[#92400E]" /> Recovery
                 </span>
               </div>
 
