@@ -16,12 +16,15 @@ import {
   Upload,
 } from "lucide-react";
 import { DRIVE_FOLDER_COLORS } from "@/lib/format";
+import { useAnimatedValue } from "@/lib/use-presence";
 import type { DriveItem } from "@/lib/types";
 
 interface ContextMenuProps {
-  item: DriveItem;
-  x: number;
-  y: number;
+  menu: {
+    item: DriveItem;
+    x: number;
+    y: number;
+  } | null;
   isTrashView: boolean;
   onClose: () => void;
   onOpen: (item: DriveItem) => void;
@@ -41,9 +44,7 @@ interface ContextMenuProps {
 }
 
 export function ContextMenu({
-  item,
-  x,
-  y,
+  menu,
   isTrashView,
   onClose,
   onOpen,
@@ -62,8 +63,10 @@ export function ContextMenu({
   onDeleteForever,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const { item: activeMenu, mounted, dataState } = useAnimatedValue(menu, 120);
 
   useEffect(() => {
+    if (!menu) return;
     const closeOnOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
@@ -78,18 +81,32 @@ export function ContextMenu({
       document.removeEventListener("mousedown", closeOnOutside);
       document.removeEventListener("keydown", closeOnEsc);
     };
-  }, [onClose]);
+  }, [menu, onClose]);
 
+  if (!mounted || !activeMenu) return null;
+
+  const { item, x, y } = activeMenu;
   const isFolder = item.item_type === "folder";
   const canEdit = item.role === "owner" || item.role === "editor";
-  const clampedX = Math.min(x, typeof window !== "undefined" ? window.innerWidth - 250 : x);
-  const clampedY = Math.min(y, typeof window !== "undefined" ? window.innerHeight - 400 : y);
+  const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const winH = typeof window !== "undefined" ? window.innerHeight : 900;
+  const clampedX = Math.max(12, Math.min(x, winW - 252));
+  const clampedY = Math.max(12, Math.min(y, winH - 390));
+  const originX = clampedX < x ? "right" : "left";
+  const originY = clampedY < y ? "bottom" : "top";
 
   return (
     <div
       ref={menuRef}
-      style={{ top: Math.max(12, clampedY), left: Math.max(12, clampedX) }}
-      className="fixed z-50 w-60 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 shadow-[var(--shadow-float)] text-[13px] text-[var(--ink-primary)]"
+      data-state={dataState}
+      style={
+        {
+          top: clampedY,
+          left: clampedX,
+          "--popover-origin": `${originY} ${originX}`,
+        } as React.CSSProperties
+      }
+      className="vs-popover fixed z-50 w-60 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 shadow-[var(--shadow-float)] text-[13px] text-[var(--ink-primary)]"
     >
       {isTrashView ? (
         <>
@@ -286,7 +303,7 @@ function MenuBtn({
     <button
       type="button"
       onClick={onClick}
-      className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] ${
+      className={`vs-pressable w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] ${
         danger ? "text-[var(--crit)]" : "text-[var(--ink-primary)]"
       }`}
     >

@@ -19,6 +19,11 @@ import {
   formatRelativeTime,
   formatShortHash,
 } from "@/lib/format";
+import {
+  getCachedItemDetails,
+  invalidateDriveCaches,
+  setCachedItemDetails,
+} from "@/lib/client-cache";
 import type { DriveItem, ItemDetailsResponse } from "@/lib/types";
 import { ItemIcon } from "./ItemIcon";
 
@@ -58,21 +63,23 @@ function DetailsDrawerBody({
   onShare: (item: DriveItem) => void;
   onRefresh: () => Promise<void> | void;
 }) {
+  const cached = getCachedItemDetails(item.id);
   const [tab, setTab] = useState<"details" | "activity" | "comments" | "versions">("details");
-  const [details, setDetails] = useState<ItemDetailsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [description, setDescription] = useState(item.description || "");
+  const [details, setDetails] = useState<ItemDetailsResponse | null>(cached);
+  const [loading, setLoading] = useState(!cached);
+  const [description, setDescription] = useState(cached?.item.description ?? item.description ?? "");
   const [newTag, setNewTag] = useState("");
   const [commentText, setCommentText] = useState("");
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultBanner, setVaultBanner] = useState<string | null>(null);
 
   async function loadDetails(targetId: string) {
-    setLoading(true);
+    if (!getCachedItemDetails(targetId)) setLoading(true);
     try {
       const res = await fetch(`/api/drive/items/${targetId}`);
       if (res.ok) {
         const json = (await res.json()) as ItemDetailsResponse;
+        setCachedItemDetails(targetId, json);
         setDetails(json);
         setDescription(json.item.description || "");
       }
@@ -87,6 +94,7 @@ function DetailsDrawerBody({
       .then((r) => (r.ok ? r.json() : null))
       .then((json: ItemDetailsResponse | null) => {
         if (cancelled || !json) return;
+        setCachedItemDetails(item.id, json);
         setDetails(json);
         setDescription(json.item.description || "");
       })
@@ -101,14 +109,17 @@ function DetailsDrawerBody({
   const activeItem = details?.item ?? item;
   const canEdit = activeItem.role === "owner" || activeItem.role === "editor";
   const isMirrored = Boolean(activeItem.mirror_url || activeItem.mirror_path);
+  const tabIndex =
+    tab === "details" ? 0 : tab === "comments" ? 1 : tab === "versions" ? 2 : 3;
 
   async function saveDescription() {
     if (!canEdit) return;
-    await fetch(`/api/drive/items/${activeItem.id}`, {
+      await fetch(`/api/drive/items/${activeItem.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ description }),
     });
+    invalidateDriveCaches(activeItem.id);
     await onRefresh();
   }
 
@@ -220,8 +231,8 @@ function DetailsDrawerBody({
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="grid grid-cols-4 border-b border-[var(--border-hairline)] text-[11.5px] font-medium">
+      {/* Tabs with sliding active underline */}
+      <div className="relative grid grid-cols-4 border-b border-[var(--border-hairline)] text-[11.5px] font-medium">
         {(
           [
             ["details", "Details"],
@@ -234,19 +245,27 @@ function DetailsDrawerBody({
             key={k}
             type="button"
             onClick={() => setTab(k)}
-            className={`py-2.5 border-b-2 transition-colors ${
+            className={`vs-pressable py-2.5 transition-colors ${
               tab === k
-                ? "border-[var(--accent)] text-[var(--accent)]"
-                : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                ? "text-[var(--accent)]"
+                : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             }`}
           >
             {label}
           </button>
         ))}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 left-0 h-0.5 w-1/4 bg-[var(--accent)] transition-transform duration-200"
+          style={{
+            transform: `translateX(${tabIndex * 100}%)`,
+            transitionTimingFunction: "var(--ease-out)",
+          }}
+        />
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto p-4 text-xs space-y-4">
+      <div key={tab} className="vs-view-enter flex-1 overflow-y-auto overscroll-contain p-4 text-xs space-y-4">
         {loading && !details && (
           <div className="text-[var(--ink-muted)] py-6 text-center">Loading details…</div>
         )}

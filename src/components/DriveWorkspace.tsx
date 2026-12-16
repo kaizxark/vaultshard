@@ -42,15 +42,23 @@ import {
   runUploadBatch,
   type DroppedFileEntry,
 } from "@/lib/client-upload";
+import {
+  getCachedViewPayload,
+  invalidateDriveCaches,
+  makeViewCacheKey,
+  prefetchItemDetails,
+  prefetchStorageAnalytics,
+  prefetchView,
+  setCachedViewPayload,
+  type DriveListPayload,
+} from "@/lib/client-cache";
 import { downloadManifestAsZip } from "@/lib/client-zip";
 import { formatBytes } from "@/lib/format";
+import { useAnimatedValue, useBooleanPresence } from "@/lib/use-presence";
 import type {
-  BreadcrumbNode,
-  DriveActor,
   DriveItem,
   DriveView,
   FolderTreeNode,
-  StorageSummary,
   UploadQueueTask,
 } from "@/lib/types";
 import { CommandPalette } from "./CommandPalette";
@@ -69,13 +77,7 @@ import { PreviewModal } from "./PreviewModal";
 import { StorageView } from "./StorageView";
 import { DragDropOverlay, UploadManager } from "./UploadManager";
 
-interface DriveListPayload {
-  items: DriveItem[];
-  breadcrumbs: BreadcrumbNode[];
-  foldersTree: FolderTreeNode[];
-  storageSummary: StorageSummary;
-  currentUser: DriveActor;
-}
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 const VIEW_NAV: Array<{ id: DriveView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "home", label: "Home", icon: Home },
@@ -87,7 +89,7 @@ const VIEW_NAV: Array<{ id: DriveView; label: string; icon: React.ComponentType<
   { id: "storage", label: "Storage", icon: HardDrive },
 ];
 
-export function DriveWorkspace() {
+export function DriveWorkspace({ initialData }: { initialData?: DriveListPayload | null }) {
   const [view, setView] = useState<DriveView>("my-drive");
   const [parentId, setParentId] = useState<string | null>(null);
   const [layout, setLayout] = useState<"grid" | "list">("grid");
@@ -101,8 +103,9 @@ export function DriveWorkspace() {
   const [sortBy, setSortBy] = useState<"name" | "updated_at" | "size_bytes">("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
-  const [data, setData] = useState<DriveListPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DriveListPayload | null>(initialData ?? null);
+  const [loading, setLoading] = useState(!initialData);
+  const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<{ msg: string; kind?: "ok" | "err" } | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -136,6 +139,20 @@ export function DriveWorkspace() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const versionInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const mobileNavAsideRef = useRef<HTMLElement | null>(null);
+  const mobileDetailsSheetRef = useRef<HTMLDivElement | null>(null);
+  const navSwipeRef = useRef<{ x: number; t: number } | null>(null);
+  const detailsSwipeRef = useRef<{ x: number; t: number } | null>(null);
+  const skippedInitialFetchRef = useRef(Boolean(initialData));
+
+  const newMenuPresence = useBooleanPresence(newMenuOpen, 120);
+  const fabMenuPresence = useBooleanPresence(mobileFabOpen, 120);
+  const detailsPresence = useAnimatedValue(
+    view !== "storage" ? detailsItem : null,
+    200
+  );
+  const toastPresence = useAnimatedValue(toast, 160);
 
   const notify = useCallback((msg: string, kind: "ok" | "err" = "ok") => {
     setToast({ msg, kind });
@@ -144,8 +161,14 @@ export function DriveWorkspace() {
     }, 3200);
   }, []);
 
-  // Load theme & layout preference after mount
+  // Seed cache with SSR initialData & load theme/layout preferences
   useEffect(() => {
+    if (initialData) {
+      setCachedViewPayload(
+        makeViewCacheKey({ view: "my-drive", parentId: null }),
+        initialData
+      );
+    }
     queueMicrotask(() => {
       try {
         const savedTheme = localStorage.getItem("vaultshard_theme");
@@ -158,7 +181,24 @@ export function DriveWorkspace() {
         // ignore
       }
     });
-  }, []);
+
+    // Silently pre-warm top tabs & root folders while idle so switches feel instant
+    const warmTimer = setTimeout(() => {
+      void prefetchView({ view: "recent" });
+      void prefetchView({ view: "starred" });
+      void prefetchStorageAnalytics();
+      if (initialData?.items) {
+        const topFolders = initialData.items.filter((i) => i.item_type === "folder").slice(0, 4);
+        for (const f of topFolders) {
+          void prefetchView({ view: "my-drive", parentId: f.id });
+        }
+        const topFile = initialData.items.find((i) => i.item_type !== "folder");
+        if (topFile) void prefetchItemDetails(topFile.id);
+      }
+    }, 550);
+
+    return () => clearTimeout(warmTimer);
+  }, [initialData]);
 
   function toggleTheme() {
     setDarkMode((prev) => {
@@ -191,6 +231,18 @@ export function DriveWorkspace() {
     return () => clearTimeout(t);
   }, [searchQuery]);
 
+  const activeCacheKey = useMemo(
+    () =>
+      makeViewCacheKey({
+        view,
+        parentId,
+        q: debouncedQuery,
+        filterType,
+        filterOwner,
+      }),
+    [view, parentId, debouncedQuery, filterType, filterOwner]
+  );
+
   const buildItemsUrl = useCallback(() => {
     const params = new URLSearchParams();
     params.set("view", view);
@@ -198,51 +250,131 @@ export function DriveWorkspace() {
     if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
     if (filterType !== "all") params.set("type", filterType);
     if (filterOwner !== "all") params.set("owner", filterOwner);
-    params.set("sort", sortBy);
-    params.set("dir", sortDir);
     return `/api/drive/items?${params.toString()}`;
-  }, [view, parentId, debouncedQuery, filterType, filterOwner, sortBy, sortDir]);
+  }, [view, parentId, debouncedQuery, filterType, filterOwner]);
 
-  const fetchItems = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(buildItemsUrl(), { cache: "no-store" });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to load Drive.");
-      setData(json as DriveListPayload);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to load Drive.", "err");
-    } finally {
-      setLoading(false);
-    }
-  }, [buildItemsUrl, notify]);
+  const fetchItems = useCallback(
+    async (options?: { forceFresh?: boolean }) => {
+      if (view === "storage") return;
+      if (options?.forceFresh) {
+        invalidateDriveCaches();
+      }
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      const cached = !options?.forceFresh ? getCachedViewPayload(activeCacheKey) : null;
+      if (cached) {
+        setData(cached);
+        setLoading(false);
+        setSyncing(true);
+      } else {
+        setSyncing(true);
+        if (!data) setLoading(true);
+      }
+
+      try {
+        const res = await fetch(buildItemsUrl(), {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Failed to load Drive.");
+        const payload = json as DriveListPayload;
+        setCachedViewPayload(activeCacheKey, payload);
+        setData(payload);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        notify(err instanceof Error ? err.message : "Failed to load Drive.", "err");
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setSyncing(false);
+        }
+      }
+    },
+    [view, activeCacheKey, buildItemsUrl, data, notify]
+  );
 
   useEffect(() => {
     if (view === "storage") return;
-    let cancelled = false;
-    fetch(buildItemsUrl(), { cache: "no-store" })
+    if (skippedInitialFetchRef.current && activeCacheKey === "my-drive||all|all|") {
+      skippedInitialFetchRef.current = false;
+      return;
+    }
+    skippedInitialFetchRef.current = false;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let settled = false;
+
+    queueMicrotask(() => {
+      if (controller.signal.aborted || settled) return;
+      const cached = getCachedViewPayload(activeCacheKey);
+      if (cached) {
+        setData(cached);
+        setLoading(false);
+        setSyncing(true);
+      } else {
+        setLoading(true);
+      }
+    });
+
+    fetch(buildItemsUrl(), { cache: "no-store", signal: controller.signal })
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || "Failed to load Drive.");
         return json as DriveListPayload;
       })
       .then((json) => {
-        if (!cancelled) setData(json);
+        settled = true;
+        setCachedViewPayload(activeCacheKey, json);
+        setData(json);
       })
       .catch((err) => {
-        if (!cancelled) {
-          notify(err instanceof Error ? err.message : "Failed to load Drive.", "err");
-        }
+        settled = true;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        notify(err instanceof Error ? err.message : "Failed to load Drive.", "err");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        settled = true;
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setSyncing(false);
+        }
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [view, buildItemsUrl, notify]);
 
-  const items = useMemo(() => data?.items ?? [], [data?.items]);
+    return () => {
+      controller.abort();
+    };
+  }, [view, activeCacheKey, buildItemsUrl, notify]);
+
+  // Client-side instant sort (<0.2ms) with zero network roundtrip
+  const items = useMemo(() => {
+    const raw = data?.items ?? [];
+    if (raw.length <= 1) return raw;
+    const copy = [...raw];
+    const dirMul = sortDir === "asc" ? 1 : -1;
+    copy.sort((a, b) => {
+      if (view === "my-drive" || view === "shared") {
+        const aF = a.item_type === "folder" ? 0 : 1;
+        const bF = b.item_type === "folder" ? 0 : 1;
+        if (aF !== bF) return aF - bF;
+      }
+      if (sortBy === "size_bytes") {
+        return (a.size_bytes - b.size_bytes) * dirMul;
+      }
+      if (sortBy === "updated_at") {
+        const at = Date.parse(a.updated_at) || 0;
+        const bt = Date.parse(b.updated_at) || 0;
+        return (at - bt) * dirMul;
+      }
+      return COLLATOR.compare(a.name, b.name) * dirMul;
+    });
+    return copy;
+  }, [data?.items, view, sortBy, sortDir]);
+
   const folders = useMemo(() => items.filter((i) => i.item_type === "folder"), [items]);
   const files = useMemo(() => items.filter((i) => i.item_type !== "folder"), [items]);
   const selectedItems = useMemo(
@@ -261,25 +393,28 @@ export function DriveWorkspace() {
     }
   }, []);
 
-  function handleSelectItem(e: React.MouseEvent, item: DriveItem) {
-    const idx = items.findIndex((i) => i.id === item.id);
-    if (e.shiftKey && lastSelectedIdx !== null && idx >= 0) {
-      const start = Math.min(lastSelectedIdx, idx);
-      const end = Math.max(lastSelectedIdx, idx);
-      const rangeIds = items.slice(start, end + 1).map((i) => i.id);
-      setSelectedIds(Array.from(new Set([...selectedIds, ...rangeIds])));
-      return;
-    }
-    if (e.ctrlKey || e.metaKey) {
-      setSelectedIds((prev) =>
-        prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
-      );
+  const handleSelectItem = useCallback(
+    (e: React.MouseEvent, item: DriveItem) => {
+      const idx = items.findIndex((i) => i.id === item.id);
+      if (e.shiftKey && lastSelectedIdx !== null && idx >= 0) {
+        const start = Math.min(lastSelectedIdx, idx);
+        const end = Math.max(lastSelectedIdx, idx);
+        const rangeIds = items.slice(start, end + 1).map((i) => i.id);
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        setSelectedIds((prev) =>
+          prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]
+        );
+        setLastSelectedIdx(idx);
+        return;
+      }
+      setSelectedIds([item.id]);
       setLastSelectedIdx(idx);
-      return;
-    }
-    setSelectedIds([item.id]);
-    setLastSelectedIdx(idx);
-  }
+    },
+    [items, lastSelectedIdx]
+  );
 
   const handleOpenItem = useCallback(
     (item: DriveItem) => {
@@ -294,6 +429,33 @@ export function DriveWorkspace() {
       }
     },
     [navigateTo, notify, view]
+  );
+
+  const handlePrefetchItem = useCallback(
+    (item: DriveItem) => {
+      if (item.trashed_at) return;
+      if (item.item_type === "folder") {
+        void prefetchView({
+          view: view === "shared" ? "shared" : "my-drive",
+          parentId: item.id,
+        });
+      } else {
+        void prefetchItemDetails(item.id);
+      }
+    },
+    [view]
+  );
+
+  const handleContextMenuOpen = useCallback((e: React.MouseEvent, item: DriveItem) => {
+    setContextMenu({ item, x: e.clientX, y: e.clientY });
+  }, []);
+
+  const handleDropOnFolderCard = useCallback(
+    (e: React.DragEvent, target: DriveItem) => {
+      void handleDropOnFolderId(e, target.id);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [view, selectedIds]
   );
 
   async function handleDownloadItems(targets: DriveItem[]) {
@@ -326,6 +488,31 @@ export function DriveWorkspace() {
       targetParentId?: string | null
     ) => {
       if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const prevData = data;
+
+      // Instant optimistic update so items react at 0ms
+      setSelectedIds([]);
+      setData((curr) => {
+        if (!curr) return curr;
+        let nextItems = curr.items;
+        if (action === "trash" || action === "restore" || action === "delete" || action === "move") {
+          nextItems = curr.items.filter((it) => !idSet.has(it.id));
+        } else if (action === "star" || action === "unstar") {
+          nextItems = curr.items.map((it) =>
+            idSet.has(it.id) ? { ...it, starred: action === "star" } : it
+          );
+        }
+        return { ...curr, items: nextItems };
+      });
+      if (
+        detailsItem &&
+        ids.includes(detailsItem.id) &&
+        (action === "trash" || action === "delete")
+      ) {
+        setDetailsItem(null);
+      }
+
       try {
         const res = await fetch("/api/drive/batch", {
           method: "POST",
@@ -334,14 +521,6 @@ export function DriveWorkspace() {
         });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || "Action failed.");
-        setSelectedIds([]);
-        if (
-          detailsItem &&
-          ids.includes(detailsItem.id) &&
-          (action === "trash" || action === "delete")
-        ) {
-          setDetailsItem(null);
-        }
         const msgMap = {
           trash: `Moved ${ids.length} item(s) to Trash.`,
           restore: `Restored ${ids.length} item(s).`,
@@ -351,35 +530,75 @@ export function DriveWorkspace() {
           move: "Moved item(s).",
         };
         notify(msgMap[action]);
-        await fetchItems();
+        await fetchItems({ forceFresh: true });
       } catch (err) {
+        if (prevData) setData(prevData);
         notify(err instanceof Error ? err.message : "Operation failed.", "err");
       }
     },
-    [detailsItem, fetchItems, notify]
+    [data, detailsItem, fetchItems, notify]
   );
 
-  async function handleToggleStar(item: DriveItem) {
-    try {
+  const handleToggleStar = useCallback(
+    async (item: DriveItem) => {
+      const nextStarred = !item.starred;
+      setData((curr) => {
+        if (!curr) return curr;
+        const nextItems = curr.items
+          .map((it) => (it.id === item.id ? { ...it, starred: nextStarred } : it))
+          .filter((it) => !(view === "starred" && !nextStarred && it.id === item.id));
+        const nextPayload = { ...curr, items: nextItems };
+        setCachedViewPayload(activeCacheKey, nextPayload);
+        return nextPayload;
+      });
+      try {
+        const res = await fetch(`/api/drive/items/${item.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ starred: nextStarred }),
+        });
+        if (!res.ok) throw new Error("Failed");
+        invalidateDriveCaches(item.id);
+        if (data) {
+          setCachedViewPayload(activeCacheKey, {
+            ...data,
+            items: data.items
+              .map((it) => (it.id === item.id ? { ...it, starred: nextStarred } : it))
+              .filter((it) => !(view === "starred" && !nextStarred && it.id === item.id)),
+          });
+        }
+      } catch {
+        notify("Failed to update star.", "err");
+        await fetchItems({ forceFresh: true });
+      }
+    },
+    [activeCacheKey, data, fetchItems, notify, view]
+  );
+
+  const handleColorChange = useCallback(
+    async (item: DriveItem, folderColor: string) => {
+      setData((curr) =>
+        curr
+          ? {
+              ...curr,
+              items: curr.items.map((it) =>
+                it.id === item.id ? { ...it, folder_color: folderColor } : it
+              ),
+              foldersTree: curr.foldersTree.map((f) =>
+                f.id === item.id ? { ...f, folder_color: folderColor } : f
+              ),
+            }
+          : curr
+      );
       await fetch(`/api/drive/items/${item.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ starred: !item.starred }),
+        body: JSON.stringify({ folderColor }),
       });
-      await fetchItems();
-    } catch {
-      notify("Failed to update star.", "err");
-    }
-  }
-
-  async function handleColorChange(item: DriveItem, folderColor: string) {
-    await fetch(`/api/drive/items/${item.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folderColor }),
-    });
-    await fetchItems();
-  }
+      await fetchItems({ forceFresh: true });
+    },
+    [fetchItems]
+  );
 
   async function handleCopyItem(item: DriveItem) {
     try {
@@ -393,7 +612,7 @@ export function DriveWorkspace() {
         throw new Error(j.error || "Copy failed.");
       }
       notify(`Created copy of "${item.name}".`);
-      await fetchItems();
+      await fetchItems({ forceFresh: true });
     } catch (err) {
       notify(err instanceof Error ? err.message : "Copy failed.", "err");
     }
@@ -401,10 +620,11 @@ export function DriveWorkspace() {
 
   async function handleEmptyTrash() {
     if (!window.confirm("Permanently delete all items in Trash? This cannot be undone.")) return;
+    setData((curr) => (curr ? { ...curr, items: [] } : curr));
     const res = await fetch("/api/drive/trash", { method: "DELETE" });
     if (res.ok) {
       notify("Trash emptied.");
-      await fetchItems();
+      await fetchItems({ forceFresh: true });
     }
   }
 
@@ -419,16 +639,18 @@ export function DriveWorkspace() {
       baseParentId: targetFolder,
       existingItemId,
       onTasksChange: setUploadTasks,
-      onFileUploaded: fetchItems,
+      onFileUploaded: () => fetchItems({ forceFresh: true }),
     });
   }
 
-  // Drag & Drop handlers (Internal Move + External Upload)
-  function handleDragStartItem(e: React.DragEvent, item: DriveItem) {
-    const ids = selectedIds.includes(item.id) ? selectedIds : [item.id];
-    e.dataTransfer.setData("application/x-vaultshard-ids", JSON.stringify(ids));
-    e.dataTransfer.effectAllowed = "move";
-  }
+  const handleDragStartItem = useCallback(
+    (e: React.DragEvent, item: DriveItem) => {
+      const ids = selectedIds.includes(item.id) ? selectedIds : [item.id];
+      e.dataTransfer.setData("application/x-vaultshard-ids", JSON.stringify(ids));
+      e.dataTransfer.effectAllowed = "move";
+    },
+    [selectedIds]
+  );
 
   async function handleDropOnFolderId(e: React.DragEvent, targetFolderId: string | null) {
     const internalRaw = e.dataTransfer.getData("application/x-vaultshard-ids");
@@ -445,7 +667,7 @@ export function DriveWorkspace() {
           entries,
           baseParentId: targetFolderId,
           onTasksChange: setUploadTasks,
-          onFileUploaded: fetchItems,
+          onFileUploaded: () => fetchItems({ forceFresh: true }),
         });
       }
     }
@@ -616,7 +838,7 @@ export function DriveWorkspace() {
             <button
               type="button"
               onClick={() => navigateTo("my-drive", null)}
-              className="flex items-center gap-2 px-1 py-1 rounded-xl hover:bg-[var(--bg-hover)]/60"
+              className="vs-pressable flex items-center gap-2 px-1 py-1 rounded-xl hover:bg-[var(--bg-hover)]/60"
             >
               <VaultDriveLogo />
               <span className="text-[18px] sm:text-[19px] font-medium tracking-tight text-[var(--ink-primary)]">
@@ -641,7 +863,7 @@ export function DriveWorkspace() {
               type="button"
               onClick={() => setPaletteOpen(true)}
               title="Command Palette (Ctrl+K)"
-              className="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
+              className="vs-pressable hidden lg:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
             >
               <span>Commands</span>
               <kbd className="font-mono text-[10px] text-[var(--ink-muted)]">Ctrl+K</kbd>
@@ -649,25 +871,25 @@ export function DriveWorkspace() {
 
             <button
               type="button"
-              onClick={fetchItems}
+              onClick={() => fetchItems({ forceFresh: true })}
               title="Refresh Drive"
-              className="p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+              className="vs-pressable p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-4 h-4 ${loading || syncing ? "animate-spin" : ""}`} />
             </button>
 
             <button
               type="button"
               onClick={toggleTheme}
               title={darkMode ? "Switch to Daylight mode" : "Switch to Obsidian Dark mode"}
-              className="p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+              className="vs-pressable p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
             <Link
               href="/auth"
-              className="ml-0.5 sm:ml-1 inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 xl:pl-1.5 xl:pr-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              className="vs-pressable ml-0.5 sm:ml-1 inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 xl:pl-1.5 xl:pr-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
               title={data?.currentUser.email || "Account"}
             >
               <span
@@ -697,20 +919,51 @@ export function DriveWorkspace() {
 
       {/* Body Split: Left Rail + Main Work Surface + Optional Details Drawer */}
       <div className="flex-1 min-h-0 flex px-2 sm:px-3 pb-3 gap-3">
-        {mobileNavOpen && (
-          <div
-            className="fixed inset-0 z-30 bg-black/35 lg:hidden"
-            onClick={() => setMobileNavOpen(false)}
-          />
-        )}
+        <div
+          className={`fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px] lg:hidden transition-opacity duration-200 ${
+            mobileNavOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+          }`}
+          style={{ transitionTimingFunction: "var(--ease-out)" }}
+          onClick={() => setMobileNavOpen(false)}
+        />
 
-        {/* Left Navigation Rail */}
+        {/* Left Navigation Rail (with mobile swipe-left-to-dismiss) */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 w-[248px] shrink-0 bg-[var(--bg-shell)] p-3 flex flex-col justify-between transition-transform duration-200 lg:static lg:translate-x-0 lg:p-1 ${
+          ref={mobileNavAsideRef}
+          onPointerDown={(e) => {
+            if (!mobileNavOpen || e.pointerType === "mouse") return;
+            navSwipeRef.current = { x: e.clientX, t: Date.now() };
+            mobileNavAsideRef.current?.setAttribute("data-dragging", "true");
+          }}
+          onPointerMove={(e) => {
+            if (!navSwipeRef.current || !mobileNavAsideRef.current) return;
+            const dx = Math.min(0, e.clientX - navSwipeRef.current.x);
+            mobileNavAsideRef.current.style.transform = `translateX(${dx}px)`;
+          }}
+          onPointerUp={(e) => {
+            if (!navSwipeRef.current || !mobileNavAsideRef.current) return;
+            const dx = e.clientX - navSwipeRef.current.x;
+            const dt = Math.max(1, Date.now() - navSwipeRef.current.t);
+            const vx = dx / dt;
+            mobileNavAsideRef.current.removeAttribute("data-dragging");
+            mobileNavAsideRef.current.style.transform = "";
+            navSwipeRef.current = null;
+            if (dx < -64 || vx < -0.35) {
+              setMobileNavOpen(false);
+            }
+          }}
+          onPointerCancel={() => {
+            if (mobileNavAsideRef.current) {
+              mobileNavAsideRef.current.removeAttribute("data-dragging");
+              mobileNavAsideRef.current.style.transform = "";
+            }
+            navSwipeRef.current = null;
+          }}
+          className={`vs-drawer-left fixed inset-y-0 left-0 z-40 w-[248px] shrink-0 bg-[var(--bg-shell)] p-3 flex flex-col justify-between lg:static lg:translate-x-0 lg:p-1 ${
             mobileNavOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
           }`}
         >
-          <div className="space-y-3 overflow-y-auto pr-1">
+          <div className="space-y-3 overflow-y-auto overscroll-contain pr-1">
             {/* Mobile Drawer Close Row */}
             <div className="lg:hidden flex items-center justify-between pb-1 border-b border-[var(--border-hairline)]">
               <div className="flex items-center gap-2">
@@ -720,7 +973,7 @@ export function DriveWorkspace() {
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
-                className="p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+                className="vs-pressable p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
                 aria-label="Close navigation"
               >
                 <X className="w-5 h-5" />
@@ -732,19 +985,29 @@ export function DriveWorkspace() {
               <button
                 type="button"
                 onClick={() => setNewMenuOpen((o) => !o)}
-                className="inline-flex items-center gap-3 rounded-2xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] shadow-[var(--shadow-card)] px-5 py-3.5 text-sm font-medium text-[var(--ink-primary)] transition-all"
+                className="vs-pressable inline-flex items-center gap-3 rounded-2xl bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] shadow-[var(--shadow-card)] px-5 py-3.5 text-sm font-medium text-[var(--ink-primary)]"
               >
-                <Plus className="w-5 h-5 text-[var(--accent)]" strokeWidth={2.2} />
+                <Plus
+                  className={`w-5 h-5 text-[var(--accent)] transition-transform duration-200 ${
+                    newMenuOpen ? "rotate-45" : ""
+                  }`}
+                  style={{ transitionTimingFunction: "var(--ease-out)" }}
+                  strokeWidth={2.2}
+                />
                 <span>New</span>
               </button>
 
-              {newMenuOpen && (
+              {newMenuPresence.mounted && (
                 <>
                   <div
                     className="fixed inset-0 z-40"
                     onClick={() => setNewMenuOpen(false)}
                   />
-                  <div className="absolute left-0 top-14 z-50 w-64 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 shadow-[var(--shadow-float)] text-[13px]">
+                  <div
+                    data-state={newMenuPresence.dataState}
+                    style={{ "--popover-origin": "top left" } as React.CSSProperties}
+                    className="vs-popover absolute left-0 top-14 z-50 w-64 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 shadow-[var(--shadow-float)] text-[13px]"
+                  >
                     <NewMenuBtn
                       icon={<FolderPlus className="w-4 h-4 text-[var(--ink-secondary)]" />}
                       label="New folder"
@@ -809,6 +1072,9 @@ export function DriveWorkspace() {
                   <div key={item.id}>
                     <button
                       type="button"
+                      onPointerEnter={() => {
+                        void prefetchView({ view: item.id, parentId: null });
+                      }}
                       onClick={() => navigateTo(item.id, null)}
                       onDragOver={
                         item.id === "my-drive"
@@ -825,7 +1091,7 @@ export function DriveWorkspace() {
                             }
                           : undefined
                       }
-                      className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium transition-colors ${
+                      className={`vs-pressable w-full flex items-center justify-between gap-2.5 px-3.5 py-2 rounded-full text-[13.5px] font-medium ${
                         active
                           ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-ink)]"
                           : "text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
@@ -849,33 +1115,39 @@ export function DriveWorkspace() {
                           className="p-0.5 rounded hover:bg-black/10"
                         >
                           <ChevronRight
-                            className={`w-3.5 h-3.5 transition-transform ${
+                            className={`w-3.5 h-3.5 transition-transform duration-200 ${
                               treeExpanded ? "rotate-90" : ""
                             }`}
+                            style={{ transitionTimingFunction: "var(--ease-out)" }}
                           />
                         </span>
                       )}
                     </button>
 
                     {/* Collapsible Folder Tree under My Drive */}
-                    {item.id === "my-drive" && treeExpanded && data?.foldersTree && (
-                      <div className="pl-4 mt-0.5 space-y-0.5">
-                        <SidebarFolderTree
-                          folders={data.foldersTree}
-                          parentId={null}
-                          activeFolderId={view === "my-drive" ? parentId : null}
-                          expandedIds={expandedFolderIds}
-                          onToggleExpand={(id) =>
-                            setExpandedFolderIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(id)) next.delete(id);
-                              else next.add(id);
-                              return next;
-                            })
-                          }
-                          onSelectFolder={(id) => navigateTo("my-drive", id)}
-                          onDropOnFolder={handleDropOnFolderId}
-                        />
+                    {item.id === "my-drive" && data?.foldersTree && (
+                      <div className="vs-collapsible pl-4 mt-0.5" data-open={treeExpanded ? "true" : "false"}>
+                        <div className="space-y-0.5">
+                          <SidebarFolderTree
+                            folders={data.foldersTree}
+                            parentId={null}
+                            activeFolderId={view === "my-drive" ? parentId : null}
+                            expandedIds={expandedFolderIds}
+                            onToggleExpand={(id) =>
+                              setExpandedFolderIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(id)) next.delete(id);
+                                else next.add(id);
+                                return next;
+                              })
+                            }
+                            onSelectFolder={(id) => navigateTo("my-drive", id)}
+                            onPrefetchFolder={(id) => {
+                              void prefetchView({ view: "my-drive", parentId: id });
+                            }}
+                            onDropOnFolder={handleDropOnFolderId}
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
@@ -887,13 +1159,19 @@ export function DriveWorkspace() {
           {/* Storage Meter */}
           <button
             type="button"
+            onPointerEnter={() => {
+              void prefetchStorageAnalytics();
+            }}
             onClick={() => navigateTo("storage", null)}
-            className="mt-3 p-3 rounded-2xl hover:bg-[var(--bg-hover)] text-left space-y-2 transition-colors"
+            className="vs-pressable mt-3 p-3 rounded-2xl hover:bg-[var(--bg-hover)] text-left space-y-2"
           >
             <div className="h-1.5 w-full rounded-full bg-[var(--border-hairline)] overflow-hidden">
               <div
-                className="h-full bg-[var(--accent)] rounded-full transition-all"
-                style={{ width: `${Math.max(storageSummary?.usedBytes ? 3 : 0, quotaPct)}%` }}
+                className="h-full w-full origin-left bg-[var(--accent)] rounded-full transition-transform duration-300"
+                style={{
+                  transform: `scaleX(${Math.max(storageSummary?.usedBytes ? 0.03 : 0, quotaPct / 100)})`,
+                  transitionTimingFunction: "var(--ease-out)",
+                }}
               />
             </div>
             <div className="text-xs text-[var(--ink-secondary)]">
@@ -907,57 +1185,59 @@ export function DriveWorkspace() {
 
         {/* Main Rounded Drive Surface */}
         <main className="flex-1 min-w-0 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col overflow-hidden shadow-[var(--shadow-card)]">
-          {/* Search Filter Bar */}
-          {showFilters && (
-            <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-[var(--ink-secondary)]">Filters:</span>
-              <select
-                value={filterType}
-                onChange={(e) => setFilterType(e.target.value)}
-                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1"
-              >
-                <option value="all">Type: All</option>
-                <option value="folder">Folders</option>
-                <option value="doc">Docs &amp; Text</option>
-                <option value="sheet">Sheets &amp; CSV</option>
-                <option value="pdf">PDFs</option>
-                <option value="image">Images</option>
-                <option value="video">Videos</option>
-                <option value="audio">Audio</option>
-                <option value="code">Code &amp; Markdown</option>
-                <option value="archive">Archives</option>
-              </select>
-
-              <select
-                value={filterOwner}
-                onChange={(e) => setFilterOwner(e.target.value)}
-                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1"
-              >
-                <option value="all">People: Anyone</option>
-                <option value="me">Owned by me</option>
-                <option value="shared">Shared with me</option>
-              </select>
-
-              {(filterType !== "all" || filterOwner !== "all" || searchQuery) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterType("all");
-                    setFilterOwner("all");
-                    setSearchQuery("");
-                  }}
-                  className="text-[var(--accent)] hover:underline ml-1"
+          {/* Smooth Collapsible Search Filter Bar */}
+          <div className="vs-collapsible" data-open={showFilters ? "true" : "false"}>
+            <div>
+              <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-[var(--ink-secondary)]">Filters:</span>
+                <select
+                  value={filterType}
+                  onChange={(e) => setFilterType(e.target.value)}
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1"
                 >
-                  Clear filters
-                </button>
-              )}
+                  <option value="all">Type: All</option>
+                  <option value="folder">Folders</option>
+                  <option value="doc">Docs &amp; Text</option>
+                  <option value="sheet">Sheets &amp; CSV</option>
+                  <option value="pdf">PDFs</option>
+                  <option value="image">Images</option>
+                  <option value="video">Videos</option>
+                  <option value="audio">Audio</option>
+                  <option value="code">Code &amp; Markdown</option>
+                  <option value="archive">Archives</option>
+                </select>
+
+                <select
+                  value={filterOwner}
+                  onChange={(e) => setFilterOwner(e.target.value)}
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1"
+                >
+                  <option value="all">People: Anyone</option>
+                  <option value="me">Owned by me</option>
+                  <option value="shared">Shared with me</option>
+                </select>
+
+                {(filterType !== "all" || filterOwner !== "all" || searchQuery) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterType("all");
+                      setFilterOwner("all");
+                      setSearchQuery("");
+                    }}
+                    className="vs-pressable text-[var(--accent)] hover:underline ml-1"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
             </div>
-          )}
+          </div>
 
           {/* View Header + Breadcrumbs / In-Place Selection Toolbar (zero layout shift!) */}
           <div className="px-3 sm:px-6 min-h-[56px] py-2 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 shrink-0">
             {selectedItems.length > 0 && view !== "storage" ? (
-              <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2 rounded-2xl md:rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-3 py-1.5 text-xs">
+              <div className="vs-view-enter flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2 rounded-2xl md:rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-3 py-1.5 text-xs">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1131,16 +1411,24 @@ export function DriveWorkspace() {
                   </button>
                 </div>
 
-                {/* Grid / List segmented pill */}
-                <div className="inline-flex rounded-full border border-[var(--border-hairline)] overflow-hidden">
+                {/* Animated Segmented List / Grid Pill */}
+                <div className="relative inline-grid grid-cols-2 rounded-full border border-[var(--border-hairline)] overflow-hidden p-0.5 bg-[var(--bg-subtle)]">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-[var(--nav-active-bg)] transition-transform duration-200"
+                    style={{
+                      transform: `translateX(${layout === "grid" ? "100%" : "0%"})`,
+                      transitionTimingFunction: "var(--ease-out)",
+                    }}
+                  />
                   <button
                     type="button"
                     onClick={() => layout !== "list" && toggleLayout()}
                     aria-label="List layout"
-                    className={`p-1.5 px-2.5 ${
+                    className={`relative z-10 py-1 px-2.5 rounded-full transition-colors duration-150 ${
                       layout === "list"
-                        ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-ink)]"
-                        : "hover:bg-[var(--bg-hover)]"
+                        ? "text-[var(--nav-active-ink)]"
+                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
                     <List className="w-4 h-4" />
@@ -1149,10 +1437,10 @@ export function DriveWorkspace() {
                     type="button"
                     onClick={() => layout !== "grid" && toggleLayout()}
                     aria-label="Grid layout"
-                    className={`p-1.5 px-2.5 border-l border-[var(--border-hairline)] ${
+                    className={`relative z-10 py-1 px-2.5 rounded-full transition-colors duration-150 ${
                       layout === "grid"
-                        ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-ink)]"
-                        : "hover:bg-[var(--bg-hover)]"
+                        ? "text-[var(--nav-active-ink)]"
+                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
                     <LayoutGrid className="w-4 h-4" />
@@ -1167,7 +1455,8 @@ export function DriveWorkspace() {
                     else if (items[0]) setDetailsItem(items[0]);
                   }}
                   title="Toggle details panel"
-                  className={`p-2 rounded-full ${
+                  aria-label="Toggle details panel"
+                  className={`vs-pressable p-2 rounded-full ${
                     detailsItem
                       ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-ink)]"
                       : "hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
@@ -1181,7 +1470,7 @@ export function DriveWorkspace() {
 
           {/* Main Workspace Scrollable Area */}
           <div
-            className="flex-1 overflow-y-auto"
+            className="flex-1 overflow-y-auto overscroll-contain"
             onClick={(e) => {
               if (e.target === e.currentTarget) setSelectedIds([]);
             }}
@@ -1189,7 +1478,7 @@ export function DriveWorkspace() {
             {view === "storage" ? (
               <StorageView
                 onOpenItem={(it) => setPreviewItem(it)}
-                onRefreshParent={fetchItems}
+                onRefreshParent={() => fetchItems({ forceFresh: true })}
               />
             ) : loading && items.length === 0 ? (
               <div className="p-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -1201,14 +1490,19 @@ export function DriveWorkspace() {
                 ))}
               </div>
             ) : items.length === 0 ? (
-              <EmptyState
-                view={view}
-                hasSearch={Boolean(debouncedQuery || filterType !== "all")}
-                onNewFolder={() => setNewFolderOpen(true)}
-                onUpload={() => fileInputRef.current?.click()}
-              />
+              <div key={`empty-${view}-${parentId ?? "root"}`} className="vs-view-enter h-full">
+                <EmptyState
+                  view={view}
+                  hasSearch={Boolean(debouncedQuery || filterType !== "all")}
+                  onNewFolder={() => setNewFolderOpen(true)}
+                  onUpload={() => fileInputRef.current?.click()}
+                />
+              </div>
             ) : layout === "grid" ? (
-              <div className="p-4 sm:p-6 space-y-6">
+              <div
+                key={`grid-${view}-${parentId ?? "root"}`}
+                className="vs-view-enter p-4 sm:p-6 space-y-6"
+              >
                 {folders.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
@@ -1222,12 +1516,11 @@ export function DriveWorkspace() {
                           selected={selectedIds.includes(folder.id)}
                           onSelect={handleSelectItem}
                           onOpen={handleOpenItem}
-                          onContextMenu={(e, it) =>
-                            setContextMenu({ item: it, x: e.clientX, y: e.clientY })
-                          }
+                          onContextMenu={handleContextMenuOpen}
                           onToggleStar={handleToggleStar}
                           onDragStartItem={handleDragStartItem}
-                          onDropOnFolder={(e, target) => handleDropOnFolderId(e, target.id)}
+                          onDropOnFolder={handleDropOnFolderCard}
+                          onPrefetch={handlePrefetchItem}
                         />
                       ))}
                     </div>
@@ -1247,12 +1540,11 @@ export function DriveWorkspace() {
                           selected={selectedIds.includes(file.id)}
                           onSelect={handleSelectItem}
                           onOpen={handleOpenItem}
-                          onContextMenu={(e, it) =>
-                            setContextMenu({ item: it, x: e.clientX, y: e.clientY })
-                          }
+                          onContextMenu={handleContextMenuOpen}
                           onToggleStar={handleToggleStar}
                           onDragStartItem={handleDragStartItem}
-                          onDropOnFolder={(e, target) => handleDropOnFolderId(e, target.id)}
+                          onDropOnFolder={handleDropOnFolderCard}
+                          onPrefetch={handlePrefetchItem}
                         />
                       ))}
                     </div>
@@ -1260,57 +1552,90 @@ export function DriveWorkspace() {
                 )}
               </div>
             ) : (
-              <table className="w-full table-fixed text-left border-collapse">
-                <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] text-xs font-semibold text-[var(--ink-secondary)]">
-                  <tr>
-                    <th className="py-2.5 pl-3 sm:pl-4 pr-2 w-auto">Name</th>
-                    <th className="hidden md:table-cell py-2.5 px-3 w-40">Owner</th>
-                    <th className="hidden sm:table-cell py-2.5 px-3 w-28">Modified</th>
-                    <th className="hidden lg:table-cell py-2.5 px-3 w-24">Size</th>
-                    <th className="py-2.5 pl-1 pr-2 sm:pr-4 text-right w-11 sm:w-36">
-                      <span className="sr-only sm:not-sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <FileRow
-                      key={item.id}
-                      item={item}
-                      selected={selectedIds.includes(item.id)}
-                      onSelect={handleSelectItem}
-                      onOpen={handleOpenItem}
-                      onContextMenu={(e, it) =>
-                        setContextMenu({ item: it, x: e.clientX, y: e.clientY })
-                      }
-                      onToggleStar={handleToggleStar}
-                      onShare={(it) => setShareItem(it)}
-                      onDownload={(it) => handleDownloadItems([it])}
-                      onDragStartItem={handleDragStartItem}
-                      onDropOnFolder={(e, target) => handleDropOnFolderId(e, target.id)}
-                    />
-                  ))}
-                </tbody>
-              </table>
+              <div key={`list-${view}-${parentId ?? "root"}`} className="vs-view-enter">
+                <table className="w-full table-fixed text-left border-collapse">
+                  <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] text-xs font-semibold text-[var(--ink-secondary)]">
+                    <tr>
+                      <th className="py-2.5 pl-3 sm:pl-4 pr-2 w-auto">Name</th>
+                      <th className="hidden md:table-cell py-2.5 px-3 w-40">Owner</th>
+                      <th className="hidden sm:table-cell py-2.5 px-3 w-28">Modified</th>
+                      <th className="hidden lg:table-cell py-2.5 px-3 w-24">Size</th>
+                      <th className="py-2.5 pl-1 pr-2 sm:pr-4 text-right w-11 sm:w-36">
+                        <span className="sr-only sm:not-sr-only">Actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <FileRow
+                        key={item.id}
+                        item={item}
+                        selected={selectedIds.includes(item.id)}
+                        onSelect={handleSelectItem}
+                        onOpen={handleOpenItem}
+                        onContextMenu={handleContextMenuOpen}
+                        onToggleStar={handleToggleStar}
+                        onShare={(it) => setShareItem(it)}
+                        onDownload={(it) => handleDownloadItems([it])}
+                        onDragStartItem={handleDragStartItem}
+                        onDropOnFolder={handleDropOnFolderCard}
+                        onPrefetch={handlePrefetchItem}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </main>
 
-        {/* Details / Activity / Comments / Versions Drawer (Slide-over on mobile, docked on md+) */}
-        {detailsItem && view !== "storage" && (
+        {/* Details / Activity / Comments / Versions Drawer (Animated mobile slide-over with swipe, docked md+ panel) */}
+        {detailsPresence.mounted && detailsPresence.item && (
           <div
+            data-state={detailsPresence.dataState}
             onClick={() => setDetailsItem(null)}
-            className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px] md:static md:inset-auto md:z-auto md:bg-transparent md:backdrop-blur-none md:rounded-2xl md:border md:border-[var(--border-hairline)] md:overflow-hidden md:shadow-[var(--shadow-card)]"
+            className="vs-backdrop fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px] md:static md:inset-auto md:z-auto md:bg-transparent md:backdrop-blur-none md:opacity-100 md:rounded-2xl md:border md:border-[var(--border-hairline)] md:overflow-hidden md:shadow-[var(--shadow-card)]"
           >
             <div
+              ref={mobileDetailsSheetRef}
+              data-state={detailsPresence.dataState}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm md:w-auto h-full shadow-2xl md:shadow-none"
+              onPointerDown={(e) => {
+                if (window.innerWidth >= 768 || e.pointerType === "mouse") return;
+                detailsSwipeRef.current = { x: e.clientX, t: Date.now() };
+                mobileDetailsSheetRef.current?.setAttribute("data-dragging", "true");
+              }}
+              onPointerMove={(e) => {
+                if (!detailsSwipeRef.current || !mobileDetailsSheetRef.current) return;
+                const dx = Math.max(0, e.clientX - detailsSwipeRef.current.x);
+                mobileDetailsSheetRef.current.style.transform = `translateX(${dx}px)`;
+              }}
+              onPointerUp={(e) => {
+                if (!detailsSwipeRef.current || !mobileDetailsSheetRef.current) return;
+                const dx = e.clientX - detailsSwipeRef.current.x;
+                const dt = Math.max(1, Date.now() - detailsSwipeRef.current.t);
+                const vx = dx / dt;
+                mobileDetailsSheetRef.current.removeAttribute("data-dragging");
+                mobileDetailsSheetRef.current.style.transform = "";
+                detailsSwipeRef.current = null;
+                if (dx > 64 || vx > 0.35) {
+                  setDetailsItem(null);
+                }
+              }}
+              onPointerCancel={() => {
+                if (mobileDetailsSheetRef.current) {
+                  mobileDetailsSheetRef.current.removeAttribute("data-dragging");
+                  mobileDetailsSheetRef.current.style.transform = "";
+                }
+                detailsSwipeRef.current = null;
+              }}
+              className="vs-drawer-panel w-full max-w-sm md:w-auto h-full shadow-2xl md:shadow-none"
             >
               <DetailsDrawer
-                item={detailsItem}
+                item={detailsPresence.item}
                 onClose={() => setDetailsItem(null)}
                 onShare={(it) => setShareItem(it)}
-                onRefresh={fetchItems}
+                onRefresh={() => fetchItems({ forceFresh: true })}
               />
             </div>
           </div>
@@ -1319,13 +1644,18 @@ export function DriveWorkspace() {
 
       {/* Mobile Floating "+ New" Action Button */}
       <div className="lg:hidden fixed bottom-5 right-5 z-30">
-        {mobileFabOpen && (
+        {fabMenuPresence.mounted && (
           <>
             <div
-              className="fixed inset-0 z-30 bg-black/25"
+              data-state={fabMenuPresence.dataState}
+              className="vs-backdrop fixed inset-0 z-30 bg-black/25"
               onClick={() => setMobileFabOpen(false)}
             />
-            <div className="absolute right-0 bottom-16 z-40 w-60 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 shadow-[var(--shadow-float)] text-[13px]">
+            <div
+              data-state={fabMenuPresence.dataState}
+              style={{ "--popover-origin": "bottom right" } as React.CSSProperties}
+              className="vs-popover absolute right-0 bottom-16 z-40 w-60 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 shadow-[var(--shadow-float)] text-[13px]"
+            >
               <NewMenuBtn
                 icon={<FolderPlus className="w-4 h-4 text-[var(--ink-secondary)]" />}
                 label="New folder"
@@ -1382,64 +1712,63 @@ export function DriveWorkspace() {
           type="button"
           onClick={() => setMobileFabOpen((o) => !o)}
           aria-label="Create or upload"
-          className="w-14 h-14 rounded-2xl bg-[var(--accent)] text-white shadow-[var(--shadow-float)] flex items-center justify-center hover:bg-[var(--accent-hover)] active:scale-95 transition-transform"
+          className="vs-pressable w-14 h-14 rounded-2xl bg-[var(--accent)] text-white shadow-[var(--shadow-float)] flex items-center justify-center hover:bg-[var(--accent-hover)]"
         >
-          <Plus className={`w-6 h-6 transition-transform ${mobileFabOpen ? "rotate-45" : ""}`} />
+          <Plus
+            className={`w-6 h-6 transition-transform duration-200 ${mobileFabOpen ? "rotate-45" : ""}`}
+            style={{ transitionTimingFunction: "var(--ease-out)" }}
+          />
         </button>
       </div>
 
       {/* Modals, Preview, Palette, Context Menu, Upload Queue, Toasts */}
-      {contextMenu && (
-        <ContextMenu
-          item={contextMenu.item}
-          x={contextMenu.x}
-          y={contextMenu.y}
-          isTrashView={view === "trash"}
-          onClose={() => setContextMenu(null)}
-          onOpen={handleOpenItem}
-          onDownload={(it) => handleDownloadItems([it])}
-          onShare={(it) => setShareItem(it)}
-          onRename={(it) => setRenameItem(it)}
-          onMove={(it) => setMoveItems([it])}
-          onCopy={handleCopyItem}
-          onToggleStar={handleToggleStar}
-          onColorChange={handleColorChange}
-          onShowDetails={(it) => setDetailsItem(it)}
-          onUploadVersion={(it) => {
-            setVersionTargetId(it.id);
-            versionInputRef.current?.click();
-          }}
-          onVaultMirror={async (it) => {
-            const action = it.mirror_url || it.mirror_path ? "verify" : "mirror";
+      <ContextMenu
+        menu={contextMenu}
+        isTrashView={view === "trash"}
+        onClose={() => setContextMenu(null)}
+        onOpen={handleOpenItem}
+        onDownload={(it) => handleDownloadItems([it])}
+        onShare={(it) => setShareItem(it)}
+        onRename={(it) => setRenameItem(it)}
+        onMove={(it) => setMoveItems([it])}
+        onCopy={handleCopyItem}
+        onToggleStar={handleToggleStar}
+        onColorChange={handleColorChange}
+        onShowDetails={(it) => setDetailsItem(it)}
+        onUploadVersion={(it) => {
+          setVersionTargetId(it.id);
+          versionInputRef.current?.click();
+        }}
+        onVaultMirror={async (it) => {
+          const action = it.mirror_url || it.mirror_path ? "verify" : "mirror";
+          notify(
+            action === "mirror"
+              ? `Mirroring "${it.name}" to Multi-Cloud Vault…`
+              : `Verifying SHA-256 integrity for "${it.name}"…`
+          );
+          const res = await fetch(`/api/drive/items/${it.id}/vault`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action }),
+          });
+          const json = await res.json();
+          if (res.ok) {
             notify(
               action === "mirror"
-                ? `Mirroring "${it.name}" to Multi-Cloud Vault…`
-                : `Verifying SHA-256 integrity for "${it.name}"…`
+                ? "Mirrored to Vercel Blob & Supabase secondary bucket!"
+                : json.healed
+                  ? "Detected bit-rot & healed from Multi-Cloud mirror!"
+                  : "SHA-256 integrity verified 100% healthy."
             );
-            const res = await fetch(`/api/drive/items/${it.id}/vault`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action }),
-            });
-            const json = await res.json();
-            if (res.ok) {
-              notify(
-                action === "mirror"
-                  ? "Mirrored to Vercel Blob & Supabase secondary bucket!"
-                  : json.healed
-                    ? "Detected bit-rot & healed from Multi-Cloud mirror!"
-                    : "SHA-256 integrity verified 100% healthy."
-              );
-              await fetchItems();
-            } else {
-              notify(json.error || "Vault check failed.", "err");
-            }
-          }}
-          onTrash={(it) => handleBatchAction("trash", [it.id])}
-          onRestore={(it) => handleBatchAction("restore", [it.id])}
-          onDeleteForever={(it) => handleBatchAction("delete", [it.id])}
-        />
-      )}
+            await fetchItems({ forceFresh: true });
+          } else {
+            notify(json.error || "Vault check failed.", "err");
+          }
+        }}
+        onTrash={(it) => handleBatchAction("trash", [it.id])}
+        onRestore={(it) => handleBatchAction("restore", [it.id])}
+        onDeleteForever={(it) => handleBatchAction("delete", [it.id])}
+      />
 
       <NewFolderModal
         open={newFolderOpen}
@@ -1460,7 +1789,7 @@ export function DriveWorkspace() {
             return;
           }
           notify(`Folder "${name}" created.`);
-          await fetchItems();
+          await fetchItems({ forceFresh: true });
         }}
       />
 
@@ -1482,7 +1811,7 @@ export function DriveWorkspace() {
             notify(json.error || "Failed to create document.", "err");
             return;
           }
-          await fetchItems();
+          await fetchItems({ forceFresh: true });
           setPreviewItem(json.item);
         }}
       />
@@ -1491,6 +1820,16 @@ export function DriveWorkspace() {
         item={renameItem}
         onClose={() => setRenameItem(null)}
         onRename={async (it, newName) => {
+          setData((curr) =>
+            curr
+              ? {
+                  ...curr,
+                  items: curr.items.map((x) =>
+                    x.id === it.id ? { ...x, name: newName } : x
+                  ),
+                }
+              : curr
+          );
           const res = await fetch(`/api/drive/items/${it.id}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -1498,7 +1837,7 @@ export function DriveWorkspace() {
           });
           if (res.ok) {
             notify(`Renamed to "${newName}".`);
-            await fetchItems();
+            await fetchItems({ forceFresh: true });
           }
         }}
       />
@@ -1519,7 +1858,7 @@ export function DriveWorkspace() {
       <ShareModal
         item={shareItem}
         onClose={() => setShareItem(null)}
-        onUpdated={fetchItems}
+        onUpdated={() => fetchItems({ forceFresh: true })}
       />
 
       <PreviewModal
@@ -1529,7 +1868,7 @@ export function DriveWorkspace() {
         onSelectSibling={(it) => setPreviewItem(it)}
         onShare={(it) => setShareItem(it)}
         onOpenDetails={(it) => setDetailsItem(it)}
-        onSaved={fetchItems}
+        onSaved={() => fetchItems({ forceFresh: true })}
       />
 
       <CommandPalette
@@ -1556,15 +1895,16 @@ export function DriveWorkspace() {
         }
       />
 
-      {toast && (
+      {toastPresence.mounted && toastPresence.item && (
         <div
-          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-full px-5 py-2.5 text-xs font-medium shadow-[var(--shadow-float)] border ${
-            toast.kind === "err"
+          data-state={toastPresence.dataState}
+          className={`vs-toast fixed bottom-5 left-1/2 z-50 rounded-full px-5 py-2.5 text-xs font-medium shadow-[var(--shadow-float)] border ${
+            toastPresence.item.kind === "err"
               ? "bg-[var(--crit-bg)] text-[var(--crit)] border-[var(--crit)]/30"
               : "bg-slate-900 text-white border-white/10"
           }`}
         >
-          {toast.msg}
+          {toastPresence.item.msg}
         </div>
       )}
     </div>
@@ -1595,7 +1935,7 @@ function NewMenuBtn({
     <button
       type="button"
       onClick={onClick}
-      className="w-full px-4 py-2 flex items-center gap-3 text-left text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
+      className="vs-pressable w-full px-4 py-2 flex items-center gap-3 text-left text-[var(--ink-primary)] hover:bg-[var(--bg-hover)]"
     >
       {icon}
       <span>{label}</span>
@@ -1616,7 +1956,7 @@ function ActionPill({
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] px-3 py-1 font-medium hover:bg-[var(--bg-hover)]"
+      className="vs-pressable inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] px-3 py-1 font-medium hover:bg-[var(--bg-hover)]"
     >
       {icon}
       <span>{label}</span>
@@ -1631,6 +1971,7 @@ function SidebarFolderTree({
   expandedIds,
   onToggleExpand,
   onSelectFolder,
+  onPrefetchFolder,
   onDropOnFolder,
   depth = 0,
 }: {
@@ -1640,6 +1981,7 @@ function SidebarFolderTree({
   expandedIds: Set<string>;
   onToggleExpand: (id: string) => void;
   onSelectFolder: (id: string) => void;
+  onPrefetchFolder?: (id: string) => void;
   onDropOnFolder: (e: React.DragEvent, targetId: string) => void;
   depth?: number;
 }) {
@@ -1657,13 +1999,14 @@ function SidebarFolderTree({
           <div key={folder.id}>
             <button
               type="button"
+              onPointerEnter={() => onPrefetchFolder?.(folder.id)}
               onClick={() => onSelectFolder(folder.id)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
                 onDropOnFolder(e, folder.id);
               }}
-              className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-full text-xs font-medium transition-colors ${
+              className={`vs-pressable w-full flex items-center gap-1.5 px-2 py-1.5 rounded-full text-xs font-medium ${
                 isActive
                   ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-ink)]"
                   : "text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
@@ -1678,9 +2021,10 @@ function SidebarFolderTree({
                   className="p-0.5 rounded hover:bg-black/10"
                 >
                   <ChevronRight
-                    className={`w-3 h-3 transition-transform ${
+                    className={`w-3 h-3 transition-transform duration-200 ${
                       isExpanded ? "rotate-90" : ""
                     }`}
+                    style={{ transitionTimingFunction: "var(--ease-out)" }}
                   />
                 </span>
               ) : (
@@ -1696,18 +2040,21 @@ function SidebarFolderTree({
               <span className="truncate">{folder.name}</span>
             </button>
 
-            {childrenExist && isExpanded && (
-              <div className="pl-3.5">
-                <SidebarFolderTree
-                  folders={folders}
-                  parentId={folder.id}
-                  activeFolderId={activeFolderId}
-                  expandedIds={expandedIds}
-                  onToggleExpand={onToggleExpand}
-                  onSelectFolder={onSelectFolder}
-                  onDropOnFolder={onDropOnFolder}
-                  depth={depth + 1}
-                />
+            {childrenExist && (
+              <div className="vs-collapsible pl-3.5" data-open={isExpanded ? "true" : "false"}>
+                <div>
+                  <SidebarFolderTree
+                    folders={folders}
+                    parentId={folder.id}
+                    activeFolderId={activeFolderId}
+                    expandedIds={expandedIds}
+                    onToggleExpand={onToggleExpand}
+                    onSelectFolder={onSelectFolder}
+                    onPrefetchFolder={onPrefetchFolder}
+                    onDropOnFolder={onDropOnFolder}
+                    depth={depth + 1}
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -1729,7 +2076,7 @@ function SearchPillBar({
   onToggleFilters: () => void;
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-full bg-[var(--bg-search)] focus-within:bg-[var(--bg-surface)] focus-within:shadow-[var(--shadow-card)] border border-transparent focus-within:border-[var(--border-hairline)] px-3.5 sm:px-4 h-10 sm:h-11 transition-all">
+    <div className="flex items-center gap-2 rounded-full bg-[var(--bg-search)] focus-within:bg-[var(--bg-surface)] focus-within:shadow-[var(--shadow-card)] border border-transparent focus-within:border-[var(--border-hairline)] px-3.5 sm:px-4 h-10 sm:h-11 transition-[background-color,box-shadow,border-color] duration-150">
       <Search className="w-4 h-4 text-[var(--ink-secondary)] shrink-0" />
       <input
         type="search"
@@ -1743,7 +2090,7 @@ function SearchPillBar({
           type="button"
           onClick={() => onChange("")}
           aria-label="Clear search"
-          className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          className="vs-pressable p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
         >
           <X className="w-4 h-4 text-[var(--ink-muted)]" />
         </button>
@@ -1752,7 +2099,7 @@ function SearchPillBar({
         type="button"
         onClick={onToggleFilters}
         title="Search filters"
-        className={`p-1.5 rounded-full transition-colors shrink-0 ${
+        className={`vs-pressable p-1.5 rounded-full shrink-0 ${
           filtersActive
             ? "bg-[var(--accent-soft)] text-[var(--accent)]"
             : "hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"

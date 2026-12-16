@@ -5,11 +5,14 @@ import { getServiceDb } from "./supabase";
 import type { DriveActor } from "./types";
 
 let seedPromise: Promise<void> | null = null;
+let seedVerified = false;
 
 export async function ensureDriveSeeded(): Promise<void> {
+  if (seedVerified) return;
   if (seedPromise) return seedPromise;
 
   seedPromise = (async () => {
+    let completed = false;
     try {
       const demoId = process.env.VAULTSHARD_DEMO_USER_ID?.trim();
       const demoEmail =
@@ -22,7 +25,10 @@ export async function ensureDriveSeeded(): Promise<void> {
         .select("id", { count: "exact", head: true })
         .eq("owner_id", demoId);
 
-      if ((count ?? 0) > 0) return;
+      if ((count ?? 0) > 0) {
+        completed = true;
+        return;
+      }
 
       await db.from("users").upsert(
         {
@@ -342,7 +348,9 @@ export async function ensureDriveSeeded(): Promise<void> {
           created_by: demoId,
         }),
       ]);
+      completed = true;
     } finally {
+      if (completed) seedVerified = true;
       seedPromise = null;
     }
   })();

@@ -16,9 +16,11 @@ export function hasRole(actual: PermissionRole | null, required: PermissionRole)
 
 export async function resolveItemAccess(
   itemId: string,
-  actor: DriveActor
+  actor: DriveActor,
+  options?: { includeMeta?: boolean }
 ): Promise<{ item: DriveItem; role: PermissionRole } | null> {
   const db = getServiceDb();
+  const includeMeta = options?.includeMeta !== false;
 
   const { data: rawItem } = await db
     .from("drive_items")
@@ -77,28 +79,37 @@ export async function resolveItemAccess(
 
   if (!bestRole) return null;
 
-  const [{ data: starRow }, { data: ownerRow }] = await Promise.all([
-    db
-      .from("item_stars")
-      .select("item_id")
-      .eq("user_id", actor.id)
-      .eq("item_id", rawItem.id)
-      .maybeSingle(),
-    db
-      .from("users")
-      .select("username, display_name, email, avatar_color")
-      .eq("user_id", rawItem.owner_id)
-      .maybeSingle(),
-  ]);
+  let starred = false;
+  let ownerRow:
+    | { username?: string; display_name?: string; email?: string; avatar_color?: string }
+    | null = null;
+
+  if (includeMeta) {
+    const [starRes, ownerRes] = await Promise.all([
+      db
+        .from("item_stars")
+        .select("item_id")
+        .eq("user_id", actor.id)
+        .eq("item_id", rawItem.id)
+        .maybeSingle(),
+      db
+        .from("users")
+        .select("username, display_name, email, avatar_color")
+        .eq("user_id", rawItem.owner_id)
+        .maybeSingle(),
+    ]);
+    starred = Boolean(starRes.data);
+    ownerRow = ownerRes.data;
+  }
 
   const enriched: DriveItem = {
     ...rawItem,
     size_bytes: Number(rawItem.size_bytes ?? 0),
     tags: Array.isArray(rawItem.tags) ? rawItem.tags : [],
     metadata: (rawItem.metadata as Record<string, unknown>) ?? {},
-    starred: Boolean(starRow),
+    starred,
     role: bestRole,
-    owner_name: ownerRow?.display_name || ownerRow?.username || "VaultShard User",
+    owner_name: ownerRow?.display_name || ownerRow?.username || actor.displayName || "VaultShard User",
     owner_email: ownerRow?.email || "",
     owner_color: ownerRow?.avatar_color || "#1a73e8",
   };
@@ -106,28 +117,70 @@ export async function resolveItemAccess(
   return { item: enriched, role: bestRole };
 }
 
+export function buildBreadcrumbsFromFolderMap(
+  folderId: string | null,
+  folderMap: Map<string, { id: string; name: string; parent_id: string | null }>,
+  rootLabel = "My Drive"
+): BreadcrumbNode[] | null {
+  if (!folderId) return [{ id: null, name: rootLabel }];
+  const trail: BreadcrumbNode[] = [];
+  const visited = new Set<string>();
+  let cursor: string | null = folderId;
+  let depth = 0;
+
+  while (cursor && depth < 20 && !visited.has(cursor)) {
+    const node = folderMap.get(cursor);
+    if (!node) return null;
+    visited.add(cursor);
+    trail.unshift({ id: node.id, name: node.name });
+    cursor = node.parent_id;
+    depth++;
+  }
+
+  trail.unshift({ id: null, name: rootLabel });
+  return trail;
+}
+
 export async function getBreadcrumbs(
   folderId: string | null,
   actor: DriveActor,
   rootLabel = "My Drive"
 ): Promise<BreadcrumbNode[]> {
+  if (!folderId) return [{ id: null, name: rootLabel }];
+
   const trail: BreadcrumbNode[] = [];
   const db = getServiceDb();
   const visited = new Set<string>();
-  let cursor = folderId;
+  let cursor: string | null = folderId;
   let depth = 0;
+  let topParentId: string | null = null;
 
+  // Lightweight ancestor chain lookup without per-hop star/owner queries
   while (cursor && depth < 20 && !visited.has(cursor)) {
     visited.add(cursor);
-    const access = await resolveItemAccess(cursor, actor);
-    if (!access) break;
-    trail.unshift({ id: access.item.id, name: access.item.name });
-    cursor = access.item.parent_id;
+    const res = await db
+      .from("drive_items")
+      .select("id, name, parent_id, owner_id, is_demo, trashed_at")
+      .eq("id", cursor)
+      .maybeSingle();
+    const row = res.data as
+      | { id: string; name: string; parent_id: string | null; owner_id: string; is_demo: boolean; trashed_at: string | null }
+      | null;
+    if (!row || row.trashed_at) break;
+
+    const isOwner = row.owner_id === actor.id || (Boolean(row.is_demo) && actor.isDemo);
+    if (!isOwner) {
+      const access = await resolveItemAccess(row.id, actor, { includeMeta: false });
+      if (!access) break;
+    }
+
+    trail.unshift({ id: row.id, name: row.name });
+    topParentId = row.parent_id;
+    cursor = row.parent_id;
     depth++;
   }
 
-  // If actor owns or is viewing My Drive, prepend root node
-  if (trail.length === 0 || (await db.from("drive_items").select("parent_id").eq("id", trail[0].id!).maybeSingle()).data?.parent_id === null) {
+  if (trail.length === 0 || topParentId === null) {
     trail.unshift({ id: null, name: rootLabel });
   } else {
     trail.unshift({ id: null, name: "Shared" });

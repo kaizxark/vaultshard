@@ -6,6 +6,7 @@ import {
 } from "./crypto";
 import { isImageKind } from "./format";
 import {
+  buildBreadcrumbsFromFolderMap,
   collectSubtreeIds,
   getBreadcrumbs,
   hasRole,
@@ -19,6 +20,7 @@ import {
   createDirectUploadTarget,
   createSignedDownloadUrl,
   createSignedPreviewUrl,
+  createSignedPreviewUrlsBatch,
   deleteStorageObjects,
   downloadServerBuffer,
   DRIVE_BUCKET,
@@ -145,25 +147,83 @@ export async function enrichDriveItems(
       .filter((item) => item.storage_bucket && item.storage_path && isImageKind(item))
       .slice(0, 40);
 
-    await Promise.all(
-      imageItems.map(async (item) => {
-        item.thumbnail_url = await createSignedPreviewUrl(
-          item.storage_bucket!,
-          item.storage_path!,
-          3600
-        );
-      })
-    );
+    if (imageItems.length > 0) {
+      const byBucket = new Map<string, DriveItem[]>();
+      for (const item of imageItems) {
+        const b = item.storage_bucket!;
+        const list = byBucket.get(b) ?? [];
+        list.push(item);
+        byBucket.set(b, list);
+      }
+
+      await Promise.all(
+        Array.from(byBucket.entries()).map(async ([bucket, bucketItems]) => {
+          const paths = bucketItems.map((it) => it.storage_path!);
+          const signedMap = await createSignedPreviewUrlsBatch(bucket, paths, 3600);
+          for (const item of bucketItems) {
+            item.thumbnail_url = signedMap.get(item.storage_path!) ?? null;
+          }
+        })
+      );
+    }
   }
 
   return enriched;
 }
 
-export async function getStorageSummary(actor: DriveActor): Promise<StorageSummary> {
+const FILTER_DOC_EXTS = new Set(["md", "txt", "docx"]);
+const FILTER_SHEET_EXTS = new Set(["csv", "xlsx"]);
+const FILTER_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+const FILTER_VIDEO_EXTS = new Set(["mp4", "webm", "mov"]);
+const FILTER_AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "m4a"]);
+const FILTER_CODE_EXTS = new Set([
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "py",
+  "json",
+  "html",
+  "css",
+  "sql",
+  "yaml",
+  "yml",
+]);
+const FILTER_ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "rar"]);
+
+const STORAGE_DOCS_EXTS = new Set(["csv", "txt"]);
+const STORAGE_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "svg", "gif"]);
+const STORAGE_CODE_EXTS = new Set(["md", "ts", "tsx", "js", "py", "json", "sql"]);
+const STORAGE_ARCHIVE_EXTS = new Set(["pdf", "zip", "tar", "gz"]);
+const INLINE_PREVIEW_EXTS = new Set([
+  "md",
+  "csv",
+  "txt",
+  "json",
+  "ts",
+  "tsx",
+  "js",
+  "py",
+  "sql",
+  "yaml",
+  "yml",
+  "html",
+  "css",
+]);
+
+interface WorkspaceMetaResult {
+  foldersTree: FolderTreeNode[];
+  folderMap: Map<string, FolderTreeNode>;
+  storageSummary: StorageSummary;
+}
+
+export async function fetchWorkspaceMeta(actor: DriveActor): Promise<WorkspaceMetaResult> {
   const db = getServiceDb();
-  const { data: items } = await db
+  const { data: rows } = await db
     .from("drive_items")
-    .select("id, item_type, size_bytes, trashed_at, mirror_url, mirror_path")
+    .select(
+      "id, name, parent_id, folder_color, item_type, size_bytes, trashed_at, mirror_url, mirror_path"
+    )
     .or(actorScopeFilter(actor))
     .eq("upload_status", "ready");
 
@@ -173,13 +233,23 @@ export async function getStorageSummary(actor: DriveActor): Promise<StorageSumma
   let trashedCount = 0;
   let mirroredCount = 0;
 
-  for (const row of items ?? []) {
+  const rawFolders: Array<{ id: string; name: string; parent_id: string | null; folder_color: string | null }> = [];
+  const parentIds = new Set<string>();
+
+  for (const row of rows ?? []) {
     if (row.trashed_at) {
       trashedCount++;
       continue;
     }
     if (row.item_type === "folder") {
       folderCount++;
+      rawFolders.push({
+        id: row.id,
+        name: row.name,
+        parent_id: row.parent_id,
+        folder_color: row.folder_color,
+      });
+      if (row.parent_id) parentIds.add(row.parent_id);
     } else {
       fileCount++;
       usedBytes += Number(row.size_bytes ?? 0);
@@ -189,32 +259,39 @@ export async function getStorageSummary(actor: DriveActor): Promise<StorageSumma
     }
   }
 
+  rawFolders.sort((a, b) => a.name.localeCompare(b.name));
+  const folderMap = new Map<string, FolderTreeNode>();
+  const foldersTree: FolderTreeNode[] = rawFolders.map((f) => {
+    const node: FolderTreeNode = {
+      ...f,
+      has_children: parentIds.has(f.id),
+    };
+    folderMap.set(f.id, node);
+    return node;
+  });
+
   return {
-    usedBytes,
-    quotaBytes: actor.quotaBytes,
-    fileCount,
-    folderCount,
-    trashedCount,
-    mirroredCount,
+    foldersTree,
+    folderMap,
+    storageSummary: {
+      usedBytes,
+      quotaBytes: actor.quotaBytes,
+      fileCount,
+      folderCount,
+      trashedCount,
+      mirroredCount,
+    },
   };
 }
 
-export async function getFolderTree(actor: DriveActor): Promise<FolderTreeNode[]> {
-  const db = getServiceDb();
-  const { data: folders } = await db
-    .from("drive_items")
-    .select("id, name, parent_id, folder_color")
-    .or(actorScopeFilter(actor))
-    .eq("item_type", "folder")
-    .is("trashed_at", null)
-    .order("name", { ascending: true });
+export async function getStorageSummary(actor: DriveActor): Promise<StorageSummary> {
+  const meta = await fetchWorkspaceMeta(actor);
+  return meta.storageSummary;
+}
 
-  const list = (folders ?? []) as FolderTreeNode[];
-  const parentIds = new Set(list.map((f) => f.parent_id).filter(Boolean));
-  return list.map((f) => ({
-    ...f,
-    has_children: parentIds.has(f.id),
-  }));
+export async function getFolderTree(actor: DriveActor): Promise<FolderTreeNode[]> {
+  const meta = await fetchWorkspaceMeta(actor);
+  return meta.foldersTree;
 }
 
 export async function listDriveItems(params: {
@@ -237,9 +314,12 @@ export async function listDriveItems(params: {
   const roleOverrideMap = new Map<string, PermissionRole>();
   let breadcrumbs = [{ id: null as string | null, name: "My Drive" }];
 
+  // Fetch workspace folder tree + quota in ONE single query in parallel with the active view
+  const metaPromise = fetchWorkspaceMeta(actor);
+  let meta: WorkspaceMetaResult;
+
   if (queryText || filterType !== "all" || filterOwner === "shared") {
-    // Global search across owned + directly shared items
-    const [ownedRes, sharedPermsRes] = await Promise.all([
+    const [ownedRes, sharedPermsRes, metaRes] = await Promise.all([
       db
         .from("drive_items")
         .select("*")
@@ -250,7 +330,9 @@ export async function listDriveItems(params: {
         .from("item_permissions")
         .select("item_id, role")
         .or(`grantee_user_id.eq.${actor.id},grantee_email.eq.${actor.email.toLowerCase()}`),
+      metaPromise,
     ]);
+    meta = metaRes;
 
     const combined = new Map<string, Record<string, unknown>>();
     if (filterOwner !== "shared") {
@@ -291,28 +373,36 @@ export async function listDriveItems(params: {
     breadcrumbs = [{ id: null, name: queryText ? `Search: "${params.query}"` : "Filtered Results" }];
   } else if (view === "shared") {
     if (params.parentId) {
-      const access = await resolveItemAccess(params.parentId, actor);
+      const [access, childrenRes, metaRes] = await Promise.all([
+        resolveItemAccess(params.parentId, actor, { includeMeta: false }),
+        db
+          .from("drive_items")
+          .select("*")
+          .eq("parent_id", params.parentId)
+          .is("trashed_at", null)
+          .eq("upload_status", "ready"),
+        metaPromise,
+      ]);
+      meta = metaRes;
       if (!access || access.item.trashed_at) {
         throw new Error("Shared folder not found or access denied.");
       }
-      const { data: children } = await db
-        .from("drive_items")
-        .select("*")
-        .eq("parent_id", params.parentId)
-        .is("trashed_at", null)
-        .eq("upload_status", "ready");
-      rawRows = children ?? [];
+      rawRows = childrenRes.data ?? [];
       for (const r of rawRows) {
         roleOverrideMap.set(String(r.id), access.role);
       }
       breadcrumbs = await getBreadcrumbs(params.parentId, actor, "Shared with me");
     } else {
-      const { data: perms } = await db
-        .from("item_permissions")
-        .select("item_id, role")
-        .or(`grantee_user_id.eq.${actor.id},grantee_email.eq.${actor.email.toLowerCase()}`);
+      const [permsRes, metaRes] = await Promise.all([
+        db
+          .from("item_permissions")
+          .select("item_id, role")
+          .or(`grantee_user_id.eq.${actor.id},grantee_email.eq.${actor.email.toLowerCase()}`),
+        metaPromise,
+      ]);
+      meta = metaRes;
 
-      const sharedIds = (perms ?? []).map((p) => p.item_id);
+      const sharedIds = (permsRes.data ?? []).map((p) => p.item_id);
       if (sharedIds.length > 0) {
         const { data: sharedItems } = await db
           .from("drive_items")
@@ -323,18 +413,19 @@ export async function listDriveItems(params: {
         rawRows = (sharedItems ?? []).filter(
           (r) => r.owner_id !== actor.id && !(Boolean(r.is_demo) && actor.isDemo)
         );
-        for (const p of perms ?? []) {
+        for (const p of permsRes.data ?? []) {
           roleOverrideMap.set(p.item_id, p.role as PermissionRole);
         }
       }
       breadcrumbs = [{ id: null, name: "Shared with me" }];
     }
   } else if (view === "starred") {
-    const { data: stars } = await db
-      .from("item_stars")
-      .select("item_id")
-      .eq("user_id", actor.id);
-    const starIds = (stars ?? []).map((s) => s.item_id);
+    const [starsRes, metaRes] = await Promise.all([
+      db.from("item_stars").select("item_id").eq("user_id", actor.id),
+      metaPromise,
+    ]);
+    meta = metaRes;
+    const starIds = (starsRes.data ?? []).map((s) => s.item_id);
     if (starIds.length > 0) {
       const { data: starredRows } = await db
         .from("drive_items")
@@ -346,80 +437,113 @@ export async function listDriveItems(params: {
     }
     breadcrumbs = [{ id: null, name: "Starred" }];
   } else if (view === "recent") {
-    const { data: recentRows } = await db
-      .from("drive_items")
-      .select("*")
-      .or(actorScopeFilter(actor))
-      .neq("item_type", "folder")
-      .is("trashed_at", null)
-      .eq("upload_status", "ready")
-      .order("last_opened_at", { ascending: false })
-      .limit(60);
-    rawRows = recentRows ?? [];
+    const [recentRes, metaRes] = await Promise.all([
+      db
+        .from("drive_items")
+        .select("*")
+        .or(actorScopeFilter(actor))
+        .neq("item_type", "folder")
+        .is("trashed_at", null)
+        .eq("upload_status", "ready")
+        .order("last_opened_at", { ascending: false })
+        .limit(60),
+      metaPromise,
+    ]);
+    meta = metaRes;
+    rawRows = recentRes.data ?? [];
     breadcrumbs = [{ id: null, name: "Recent" }];
   } else if (view === "trash") {
-    const { data: trashedRows } = await db
-      .from("drive_items")
-      .select("*")
-      .or(actorScopeFilter(actor))
-      .not("trashed_at", "is", null)
-      .order("trashed_at", { ascending: false });
+    const [trashedRes, metaRes] = await Promise.all([
+      db
+        .from("drive_items")
+        .select("*")
+        .or(actorScopeFilter(actor))
+        .not("trashed_at", "is", null)
+        .order("trashed_at", { ascending: false }),
+      metaPromise,
+    ]);
+    meta = metaRes;
 
-    const trashedIds = new Set((trashedRows ?? []).map((r) => r.id));
-    // Only display root-level trashed items (don't clutter Trash with children trashed alongside a folder)
-    rawRows = (trashedRows ?? []).filter((r) => {
-      const meta = (r.metadata as Record<string, unknown>) ?? {};
-      if (meta.trashedWithParent && r.parent_id && trashedIds.has(r.parent_id)) {
+    const trashedIds = new Set((trashedRes.data ?? []).map((r) => r.id));
+    rawRows = (trashedRes.data ?? []).filter((r) => {
+      const m = (r.metadata as Record<string, unknown>) ?? {};
+      if (m.trashedWithParent && r.parent_id && trashedIds.has(r.parent_id)) {
         return false;
       }
       return true;
     });
     breadcrumbs = [{ id: null, name: "Trash" }];
   } else if (view === "home") {
-    const { data: homeRows } = await db
-      .from("drive_items")
-      .select("*")
-      .or(actorScopeFilter(actor))
-      .is("trashed_at", null)
-      .eq("upload_status", "ready")
-      .order("last_opened_at", { ascending: false })
-      .limit(40);
-    rawRows = homeRows ?? [];
+    const [homeRes, metaRes] = await Promise.all([
+      db
+        .from("drive_items")
+        .select("*")
+        .or(actorScopeFilter(actor))
+        .is("trashed_at", null)
+        .eq("upload_status", "ready")
+        .order("last_opened_at", { ascending: false })
+        .limit(40),
+      metaPromise,
+    ]);
+    meta = metaRes;
+    rawRows = homeRes.data ?? [];
     breadcrumbs = [{ id: null, name: "Home" }];
   } else {
     // my-drive
     if (params.parentId) {
-      const access = await resolveItemAccess(params.parentId, actor);
-      if (!access || access.item.trashed_at) {
-        throw new Error("Folder not found or inaccessible.");
-      }
-      const { data: folderItems } = await db
-        .from("drive_items")
-        .select("*")
-        .eq("parent_id", params.parentId)
-        .is("trashed_at", null)
-        .eq("upload_status", "ready");
-      rawRows = folderItems ?? [];
-      if (access.role !== "owner") {
-        for (const r of rawRows) {
-          roleOverrideMap.set(String(r.id), access.role);
+      const [folderItemsRes, metaRes] = await Promise.all([
+        db
+          .from("drive_items")
+          .select("*")
+          .eq("parent_id", params.parentId)
+          .is("trashed_at", null)
+          .eq("upload_status", "ready"),
+        metaPromise,
+      ]);
+      meta = metaRes;
+
+      const fastCrumbs = buildBreadcrumbsFromFolderMap(
+        params.parentId,
+        meta.folderMap,
+        "My Drive"
+      );
+
+      if (fastCrumbs) {
+        // Owned/demo folder verified in memory via meta.folderMap — 0 extra DB roundtrips!
+        rawRows = folderItemsRes.data ?? [];
+        breadcrumbs = fastCrumbs;
+      } else {
+        // Fallback for nested shared folder accessed inside My Drive
+        const access = await resolveItemAccess(params.parentId, actor, { includeMeta: false });
+        if (!access || access.item.trashed_at) {
+          throw new Error("Folder not found or inaccessible.");
         }
+        rawRows = folderItemsRes.data ?? [];
+        if (access.role !== "owner") {
+          for (const r of rawRows) {
+            roleOverrideMap.set(String(r.id), access.role);
+          }
+        }
+        breadcrumbs = await getBreadcrumbs(params.parentId, actor, "My Drive");
       }
-      breadcrumbs = await getBreadcrumbs(params.parentId, actor, "My Drive");
     } else {
-      const { data: rootItems } = await db
-        .from("drive_items")
-        .select("*")
-        .or(actorScopeFilter(actor))
-        .is("parent_id", null)
-        .is("trashed_at", null)
-        .eq("upload_status", "ready");
-      rawRows = rootItems ?? [];
+      const [rootRes, metaRes] = await Promise.all([
+        db
+          .from("drive_items")
+          .select("*")
+          .or(actorScopeFilter(actor))
+          .is("parent_id", null)
+          .is("trashed_at", null)
+          .eq("upload_status", "ready"),
+        metaPromise,
+      ]);
+      meta = metaRes;
+      rawRows = rootRes.data ?? [];
       breadcrumbs = [{ id: null, name: "My Drive" }];
     }
   }
 
-  // Sort cleanly: folders always grouped before files when viewing my-drive/shared, or sort globally for recent/home
+  // Sort cleanly: folders always grouped before files when viewing my-drive/shared
   const sortBy = params.sortBy || (view === "recent" || view === "home" ? "last_opened_at" : "name");
   const sortDir = params.sortDir || (view === "recent" || view === "home" ? "desc" : "asc");
   const dirMul = sortDir === "asc" ? 1 : -1;
@@ -434,24 +558,20 @@ export async function listDriveItems(params: {
       return (Number(a.size_bytes ?? 0) - Number(b.size_bytes ?? 0)) * dirMul;
     }
     if (sortBy === "updated_at" || sortBy === "last_opened_at") {
-      const at = new Date(String(a[sortBy] || a.updated_at)).getTime();
-      const bt = new Date(String(b[sortBy] || b.updated_at)).getTime();
+      const at = Date.parse(String(a[sortBy] || a.updated_at)) || 0;
+      const bt = Date.parse(String(b[sortBy] || b.updated_at)) || 0;
       return (at - bt) * dirMul;
     }
     return String(a.name ?? "").localeCompare(String(b.name ?? "")) * dirMul;
   });
 
-  const [items, foldersTree, storageSummary] = await Promise.all([
-    enrichDriveItems(rawRows, actor, roleOverrideMap, true),
-    getFolderTree(actor),
-    getStorageSummary(actor),
-  ]);
+  const items = await enrichDriveItems(rawRows, actor, roleOverrideMap, true);
 
   return {
     items,
     breadcrumbs,
-    foldersTree,
-    storageSummary,
+    foldersTree: meta.foldersTree,
+    storageSummary: meta.storageSummary,
     currentUser: actor,
   };
 }
@@ -465,24 +585,21 @@ function matchesFilterType(row: Record<string, unknown>, filterType: string): bo
     case "folder":
       return itemType === "folder";
     case "doc":
-      return itemType === "doc" || ext === "md" || ext === "txt" || ext === "docx";
+      return itemType === "doc" || FILTER_DOC_EXTS.has(ext);
     case "sheet":
-      return itemType === "sheet" || ext === "csv" || ext === "xlsx";
+      return itemType === "sheet" || FILTER_SHEET_EXTS.has(ext);
     case "pdf":
       return ext === "pdf" || mime === "application/pdf";
     case "image":
-      return mime.startsWith("image/") || ["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(ext);
+      return mime.startsWith("image/") || FILTER_IMAGE_EXTS.has(ext);
     case "video":
-      return mime.startsWith("video/") || ["mp4", "webm", "mov"].includes(ext);
+      return mime.startsWith("video/") || FILTER_VIDEO_EXTS.has(ext);
     case "audio":
-      return mime.startsWith("audio/") || ["mp3", "wav", "ogg", "m4a"].includes(ext);
+      return mime.startsWith("audio/") || FILTER_AUDIO_EXTS.has(ext);
     case "code":
-      return (
-        itemType === "code" ||
-        ["ts", "tsx", "js", "jsx", "py", "json", "html", "css", "sql", "yaml", "yml"].includes(ext)
-      );
+      return itemType === "code" || FILTER_CODE_EXTS.has(ext);
     case "archive":
-      return ["zip", "tar", "gz", "rar"].includes(ext) || mime.includes("zip");
+      return FILTER_ARCHIVE_EXTS.has(ext) || mime.includes("zip");
     default:
       return true;
   }
@@ -978,13 +1095,20 @@ export async function getItemDetails(
   const { item } = access;
   const db = getServiceDb();
 
-  // Touch last_opened_at
-  await db
-    .from("drive_items")
-    .update({ last_opened_at: new Date().toISOString() })
-    .eq("id", item.id);
+  const wantsInlineContent =
+    Boolean(item.storage_bucket && item.storage_path) &&
+    item.size_bytes <= 2 * 1024 * 1024 &&
+    (item.item_type === "doc" ||
+      item.item_type === "sheet" ||
+      item.item_type === "code" ||
+      item.mime_type.startsWith("text/") ||
+      item.mime_type === "application/json" ||
+      item.mime_type === "image/svg+xml" ||
+      INLINE_PREVIEW_EXTS.has(item.extension.toLowerCase()));
 
+  // Run last_opened_at update, metadata fetches, signed URLs, and inline content in ONE parallel wave
   const [
+    _touchRes,
     breadcrumbs,
     versionsRes,
     permsRes,
@@ -993,7 +1117,12 @@ export async function getItemDetails(
     activityRes,
     previewUrl,
     downloadUrl,
+    inlineContent,
   ] = await Promise.all([
+    db
+      .from("drive_items")
+      .update({ last_opened_at: new Date().toISOString() })
+      .eq("id", item.id),
     getBreadcrumbs(item.parent_id, actor, item.role === "owner" ? "My Drive" : "Shared with me"),
     db
       .from("item_versions")
@@ -1028,30 +1157,13 @@ export async function getItemDetails(
     item.storage_bucket && item.storage_path
       ? createSignedDownloadUrl(item.storage_bucket, item.storage_path, item.name, 3600)
       : Promise.resolve(null),
+    wantsInlineContent && item.storage_bucket && item.storage_path
+      ? downloadServerBuffer(item.storage_bucket, item.storage_path)
+          .then((bytes) => Buffer.from(bytes).toString("utf8"))
+          .catch(() => null)
+      : Promise.resolve(null),
   ]);
-
-  let inlineContent: string | null = null;
-  if (
-    item.storage_bucket &&
-    item.storage_path &&
-    item.size_bytes <= 2 * 1024 * 1024 &&
-    (item.item_type === "doc" ||
-      item.item_type === "sheet" ||
-      item.item_type === "code" ||
-      item.mime_type.startsWith("text/") ||
-      item.mime_type === "application/json" ||
-      item.mime_type === "image/svg+xml" ||
-      ["md", "csv", "txt", "json", "ts", "tsx", "js", "py", "sql", "yaml", "yml", "html", "css"].includes(
-        item.extension.toLowerCase()
-      ))
-  ) {
-    try {
-      const bytes = await downloadServerBuffer(item.storage_bucket, item.storage_path);
-      inlineContent = Buffer.from(bytes).toString("utf8");
-    } catch {
-      inlineContent = null;
-    }
-  }
+  void _touchRes;
 
   const shareLinks: ShareLinkInfo[] = (sharesRes.data ?? []).map((s) => ({
     id: s.id,
@@ -1645,19 +1757,19 @@ export async function getStorageAnalytics(
   for (const f of files) {
     const ext = f.extension.toLowerCase();
     const mime = f.mime_type.toLowerCase();
-    if (f.item_type === "doc" || f.item_type === "sheet" || ext === "csv" || ext === "txt") {
+    if (f.item_type === "doc" || f.item_type === "sheet" || STORAGE_DOCS_EXTS.has(ext)) {
       buckets.docs.bytes += f.size_bytes;
       buckets.docs.count++;
-    } else if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "webp", "svg", "gif"].includes(ext)) {
+    } else if (mime.startsWith("image/") || STORAGE_IMAGE_EXTS.has(ext)) {
       buckets.media.bytes += f.size_bytes;
       buckets.media.count++;
     } else if (mime.startsWith("video/") || mime.startsWith("audio/")) {
       buckets.av.bytes += f.size_bytes;
       buckets.av.count++;
-    } else if (f.item_type === "code" || ["md", "ts", "tsx", "js", "py", "json", "sql"].includes(ext)) {
+    } else if (f.item_type === "code" || STORAGE_CODE_EXTS.has(ext)) {
       buckets.code.bytes += f.size_bytes;
       buckets.code.count++;
-    } else if (ext === "pdf" || ext === "zip" || ext === "tar" || ext === "gz") {
+    } else if (STORAGE_ARCHIVE_EXTS.has(ext)) {
       buckets.archives.bytes += f.size_bytes;
       buckets.archives.count++;
     } else {

@@ -9,6 +9,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { formatBytes, formatShortHash } from "@/lib/format";
+import {
+  getCachedStorageAnalytics,
+  invalidateDriveCaches,
+  setCachedStorageAnalytics,
+} from "@/lib/client-cache";
 import type { DriveItem, StorageAnalyticsResponse } from "@/lib/types";
 import { ItemIcon } from "./ItemIcon";
 
@@ -18,8 +23,9 @@ interface StorageViewProps {
 }
 
 export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
-  const [data, setData] = useState<StorageAnalyticsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cached = getCachedStorageAnalytics();
+  const [data, setData] = useState<StorageAnalyticsResponse | null>(cached);
+  const [loading, setLoading] = useState(!cached);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
@@ -27,7 +33,11 @@ export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
     setLoading(true);
     try {
       const res = await fetch("/api/drive/storage");
-      if (res.ok) setData(await res.json());
+      if (res.ok) {
+        const json = (await res.json()) as StorageAnalyticsResponse;
+        setCachedStorageAnalytics(json);
+        setData(json);
+      }
     } finally {
       setLoading(false);
     }
@@ -37,8 +47,11 @@ export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
     let cancelled = false;
     fetch("/api/drive/storage")
       .then((r) => (r.ok ? r.json() : null))
-      .then((json) => {
-        if (!cancelled && json) setData(json);
+      .then((json: StorageAnalyticsResponse | null) => {
+        if (!cancelled && json) {
+          setCachedStorageAnalytics(json);
+          setData(json);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -56,6 +69,7 @@ export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "trash", itemIds: ids }),
       });
+      invalidateDriveCaches();
       setBanner(msg);
       await load();
       await onRefreshParent();
@@ -100,7 +114,7 @@ export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
       : 0;
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-6xl mx-auto">
+    <div className="vs-view-enter p-4 sm:p-6 space-y-6 max-w-6xl mx-auto">
       {banner && (
         <div className="rounded-xl bg-[var(--ok-bg)] text-[var(--ok)] px-4 py-2.5 text-xs font-medium flex items-center justify-between">
           <span>{banner}</span>
@@ -134,9 +148,9 @@ export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
           <button
             type="button"
             onClick={load}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+            className="vs-pressable inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             <span>Re-scan Storage</span>
           </button>
         </div>

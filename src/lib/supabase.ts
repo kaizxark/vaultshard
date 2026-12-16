@@ -9,25 +9,35 @@ function getEnv(name: string): string {
   return val;
 }
 
+let serviceDbSingleton: SupabaseClient<any, "vaultshard", any> | null = null;
+let serviceStorageSingleton: SupabaseClient | null = null;
+const claimedEmailsCache = new Set<string>();
+
 export function getServiceDb(): SupabaseClient<any, "vaultshard", any> {
-  return createClient(
-    getEnv("NEXT_PUBLIC_SUPABASE_URL"),
-    getEnv("SUPABASE_SERVICE_ROLE_KEY"),
-    {
-      db: { schema: "vaultshard" },
-      auth: { persistSession: false, autoRefreshToken: false },
-    }
-  );
+  if (!serviceDbSingleton) {
+    serviceDbSingleton = createClient(
+      getEnv("NEXT_PUBLIC_SUPABASE_URL"),
+      getEnv("SUPABASE_SERVICE_ROLE_KEY"),
+      {
+        db: { schema: "vaultshard" },
+        auth: { persistSession: false, autoRefreshToken: false },
+      }
+    );
+  }
+  return serviceDbSingleton;
 }
 
 export function getServiceStorage(): SupabaseClient {
-  return createClient(
-    getEnv("NEXT_PUBLIC_SUPABASE_URL"),
-    getEnv("SUPABASE_SERVICE_ROLE_KEY"),
-    {
-      auth: { persistSession: false, autoRefreshToken: false },
-    }
-  );
+  if (!serviceStorageSingleton) {
+    serviceStorageSingleton = createClient(
+      getEnv("NEXT_PUBLIC_SUPABASE_URL"),
+      getEnv("SUPABASE_SERVICE_ROLE_KEY"),
+      {
+        auth: { persistSession: false, autoRefreshToken: false },
+      }
+    );
+  }
+  return serviceStorageSingleton;
 }
 
 export async function getAuthSessionClient() {
@@ -77,64 +87,93 @@ export async function getActiveActor(): Promise<DriveActor> {
     process.env.VAULTSHARD_DEMO_EMAIL?.trim() || "demo@vaultshard.vercel.app";
 
   try {
-    const supa = await getAuthSessionClient();
-    const {
-      data: { user },
-    } = await supa.auth.getUser();
+    const cookieStore = await cookies();
+    const hasAuthCookie = cookieStore
+      .getAll()
+      .some((c) => c.name.startsWith("sb-") && c.value.length > 0);
 
-    if (user && user.email) {
-      const normalizedEmail = user.email.trim().toLowerCase();
-      const username =
-        (user.user_metadata?.username as string | undefined) ||
-        normalizedEmail.split("@")[0] ||
-        "drive-user";
-      const displayName =
-        (user.user_metadata?.display_name as string | undefined) ||
-        (user.user_metadata?.name as string | undefined) ||
-        username;
-
-      const db = getServiceDb();
-      const { data: existingUser } = await db
-        .from("users")
-        .select("user_id, display_name, avatar_color, quota_bytes")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      const avatarColor = existingUser?.avatar_color || pickColorForEmail(normalizedEmail);
-      const quotaBytes = Number(existingUser?.quota_bytes || 5368709120);
-
-      if (!existingUser) {
-        await db.from("users").upsert(
-          {
-            user_id: user.id,
-            username,
-            display_name: displayName,
-            email: normalizedEmail,
-            password_hash: "supabase_auth",
-            role: user.id === demoId ? "demo" : "user",
-            avatar_color: avatarColor,
-            quota_bytes: quotaBytes,
+    if (hasAuthCookie) {
+      const supa = createServerClient(
+        getEnv("NEXT_PUBLIC_SUPABASE_URL"),
+        getEnv("SUPABASE_ANON_KEY"),
+        {
+          cookies: {
+            getAll() {
+              return cookieStore.getAll();
+            },
+            setAll(cookiesToSet) {
+              try {
+                cookiesToSet.forEach(({ name, value, options }) =>
+                  cookieStore.set(name, value, options)
+                );
+              } catch {
+                // Safe no-op in read-only Server Components
+              }
+            },
           },
-          { onConflict: "user_id" }
-        );
+        }
+      );
+      const {
+        data: { user },
+      } = await supa.auth.getUser();
+
+      if (user && user.email) {
+        const normalizedEmail = user.email.trim().toLowerCase();
+        const username =
+          (user.user_metadata?.username as string | undefined) ||
+          normalizedEmail.split("@")[0] ||
+          "drive-user";
+        const displayName =
+          (user.user_metadata?.display_name as string | undefined) ||
+          (user.user_metadata?.name as string | undefined) ||
+          username;
+
+        const db = getServiceDb();
+        const { data: existingUser } = await db
+          .from("users")
+          .select("user_id, display_name, avatar_color, quota_bytes")
+          .eq("user_id", user.id)
+          .maybeSingle();
+
+        const avatarColor = existingUser?.avatar_color || pickColorForEmail(normalizedEmail);
+        const quotaBytes = Number(existingUser?.quota_bytes || 5368709120);
+
+        if (!existingUser) {
+          await db.from("users").upsert(
+            {
+              user_id: user.id,
+              username,
+              display_name: displayName,
+              email: normalizedEmail,
+              password_hash: "supabase_auth",
+              role: user.id === demoId ? "demo" : "user",
+              avatar_color: avatarColor,
+              quota_bytes: quotaBytes,
+            },
+            { onConflict: "user_id" }
+          );
+        }
+
+        // Automatically claim pending shares once per warm serverless worker
+        if (!claimedEmailsCache.has(normalizedEmail)) {
+          claimedEmailsCache.add(normalizedEmail);
+          await db
+            .from("item_permissions")
+            .update({ grantee_user_id: user.id })
+            .eq("grantee_email", normalizedEmail)
+            .is("grantee_user_id", null);
+        }
+
+        return {
+          id: user.id,
+          email: normalizedEmail,
+          username,
+          displayName: existingUser?.display_name || displayName,
+          avatarColor,
+          quotaBytes,
+          isDemo: user.id === demoId,
+        };
       }
-
-      // Automatically claim any pending shares sent to this email
-      await db
-        .from("item_permissions")
-        .update({ grantee_user_id: user.id })
-        .eq("grantee_email", normalizedEmail)
-        .is("grantee_user_id", null);
-
-      return {
-        id: user.id,
-        email: normalizedEmail,
-        username,
-        displayName: existingUser?.display_name || displayName,
-        avatarColor,
-        quotaBytes,
-        isDemo: user.id === demoId,
-      };
     }
   } catch {
     // Fallback to Demo Drive workspace when unauthenticated

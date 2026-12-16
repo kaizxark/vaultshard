@@ -15,9 +15,10 @@ interface FileCardProps {
   onToggleStar: (item: DriveItem) => void;
   onDragStartItem: (e: React.DragEvent, item: DriveItem) => void;
   onDropOnFolder: (e: React.DragEvent, targetFolder: DriveItem) => void;
+  onPrefetch?: (item: DriveItem) => void;
 }
 
-export function FileCard({
+export const FileCard = React.memo(function FileCard({
   item,
   selected,
   onSelect,
@@ -26,6 +27,7 @@ export function FileCard({
   onToggleStar,
   onDragStartItem,
   onDropOnFolder,
+  onPrefetch,
 }: FileCardProps) {
   const [dropActive, setDropActive] = useState(false);
   const isFolder = item.item_type === "folder";
@@ -36,6 +38,7 @@ export function FileCard({
     return (
       <div
         draggable
+        onPointerEnter={() => onPrefetch?.(item)}
         onDragStart={(e) => onDragStartItem(e, item)}
         onDragOver={(e) => {
           e.preventDefault();
@@ -55,7 +58,7 @@ export function FileCard({
           e.preventDefault();
           onContextMenu(e, item);
         }}
-        className={`group relative flex items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 cursor-pointer select-none border transition-all ${
+        className={`vs-card group relative flex items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 cursor-pointer select-none border ${
           dropActive
             ? "border-[var(--accent)] bg-[var(--accent-soft)] ring-2 ring-[var(--accent)]"
             : selected
@@ -86,12 +89,12 @@ export function FileCard({
               onToggleStar(item);
             }}
             aria-label={item.starred ? "Remove star" : "Add star"}
-            className={`p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
-              item.starred ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            }`}
+            data-auto-hide={item.starred ? "false" : "true"}
+            className="vs-card-reveal vs-pressable p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
             <Star
-              className={`w-3.5 h-3.5 ${
+              data-starred={item.starred ? "true" : "false"}
+              className={`vs-star-pop w-3.5 h-3.5 ${
                 item.starred ? "fill-amber-400 text-amber-500" : "text-[var(--ink-muted)]"
               }`}
             />
@@ -103,7 +106,7 @@ export function FileCard({
               onContextMenu(e, item);
             }}
             aria-label="More actions"
-            className="p-1.5 rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="vs-card-reveal vs-pressable p-1.5 rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
@@ -115,6 +118,7 @@ export function FileCard({
   return (
     <div
       draggable
+      onPointerEnter={() => onPrefetch?.(item)}
       onDragStart={(e) => onDragStartItem(e, item)}
       onClick={(e) => onSelect(e, item)}
       onDoubleClick={() => onOpen(item)}
@@ -122,7 +126,7 @@ export function FileCard({
         e.preventDefault();
         onContextMenu(e, item);
       }}
-      className={`group flex flex-col rounded-xl border overflow-hidden cursor-pointer select-none transition-all ${
+      className={`vs-card group flex flex-col rounded-xl border overflow-hidden cursor-pointer select-none ${
         selected
           ? "bg-[var(--bg-selected)] border-[var(--accent)] ring-1 ring-[var(--accent)]"
           : "bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border-[var(--border-hairline)]"
@@ -144,12 +148,12 @@ export function FileCard({
               onToggleStar(item);
             }}
             aria-label={item.starred ? "Unstar" : "Star"}
-            className={`p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
-              item.starred ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            }`}
+            data-auto-hide={item.starred ? "false" : "true"}
+            className="vs-card-reveal vs-pressable p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
             <Star
-              className={`w-3.5 h-3.5 ${
+              data-starred={item.starred ? "true" : "false"}
+              className={`vs-star-pop w-3.5 h-3.5 ${
                 item.starred ? "fill-amber-400 text-amber-500" : "text-[var(--ink-muted)]"
               }`}
             />
@@ -161,7 +165,7 @@ export function FileCard({
               onContextMenu(e, item);
             }}
             aria-label="More actions"
-            className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="vs-pressable p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
@@ -175,7 +179,7 @@ export function FileCard({
             src={item.thumbnail_url}
             alt={item.name}
             loading="lazy"
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover transition-opacity duration-200"
           />
         ) : kind === "doc" || kind === "code" || kind === "text" ? (
           <div className="w-full h-full p-2.5 text-left flex flex-col justify-between overflow-hidden">
@@ -244,4 +248,4 @@ export function FileCard({
       </div>
     </div>
   );
-}
+});

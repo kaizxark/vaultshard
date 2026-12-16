@@ -15,6 +15,12 @@ import {
   X,
 } from "lucide-react";
 import { DRIVE_FOLDER_COLORS } from "@/lib/format";
+import {
+  getCachedItemDetails,
+  invalidateDriveCaches,
+  setCachedItemDetails,
+} from "@/lib/client-cache";
+import { useAnimatedValue, useBooleanPresence } from "@/lib/use-presence";
 import type {
   DriveItem,
   FolderTreeNode,
@@ -24,32 +30,41 @@ import type {
 } from "@/lib/types";
 
 function ModalFrame({
+  open = true,
   title,
   onClose,
   maxWidth = "max-w-md",
   children,
 }: {
+  open?: boolean;
   title: string;
   onClose: () => void;
   maxWidth?: string;
   children: React.ReactNode;
 }) {
+  const { mounted, dataState } = useBooleanPresence(open, 150);
+
   useEffect(() => {
+    if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [onClose]);
+  }, [open, onClose]);
+
+  if (!mounted) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+      data-state={dataState}
+      className="vs-backdrop fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
+        data-state={dataState}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full ${maxWidth} rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-float)] overflow-hidden`}
+        className={`vs-modal-panel w-full ${maxWidth} rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-float)] overflow-hidden`}
       >
         <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
           <h3 className="text-base font-semibold text-[var(--ink-primary)] truncate">
@@ -58,12 +73,13 @@ function ModalFrame({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+            aria-label="Close modal"
+            className="vs-pressable p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div className="p-5 max-h-[82dvh] overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>
   );
@@ -78,14 +94,23 @@ export function NewFolderModal({
   onClose: () => void;
   onCreate: (name: string, color: string) => Promise<void>;
 }) {
-  if (!open) return null;
-  return <NewFolderForm onClose={onClose} onCreate={onCreate} />;
+  const { mounted, dataState } = useBooleanPresence(open, 150);
+  if (!mounted) return null;
+  return (
+    <NewFolderForm
+      open={dataState === "open"}
+      onClose={onClose}
+      onCreate={onCreate}
+    />
+  );
 }
 
 function NewFolderForm({
+  open,
   onClose,
   onCreate,
 }: {
+  open: boolean;
   onClose: () => void;
   onCreate: (name: string, color: string) => Promise<void>;
 }) {
@@ -94,7 +119,7 @@ function NewFolderForm({
   const [busy, setBusy] = useState(false);
 
   return (
-    <ModalFrame title="New folder" onClose={onClose}>
+    <ModalFrame open={open} title="New folder" onClose={onClose}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -168,15 +193,26 @@ export function NewCloudDocModal({
   onClose: () => void;
   onCreate: (kind: "doc" | "sheet" | "code", name: string) => Promise<void>;
 }) {
-  if (!kind) return null;
-  return <NewCloudDocForm key={kind} kind={kind} onClose={onClose} onCreate={onCreate} />;
+  const { item: activeKind, mounted, dataState } = useAnimatedValue(kind, 150);
+  if (!mounted || !activeKind) return null;
+  return (
+    <NewCloudDocForm
+      key={activeKind}
+      open={dataState === "open"}
+      kind={activeKind}
+      onClose={onClose}
+      onCreate={onCreate}
+    />
+  );
 }
 
 function NewCloudDocForm({
+  open,
   kind,
   onClose,
   onCreate,
 }: {
+  open: boolean;
   kind: "doc" | "sheet" | "code";
   onClose: () => void;
   onCreate: (kind: "doc" | "sheet" | "code", name: string) => Promise<void>;
@@ -198,7 +234,7 @@ function NewCloudDocForm({
         : "New Code / Markdown File";
 
   return (
-    <ModalFrame title={heading} onClose={onClose}>
+    <ModalFrame open={open} title={heading} onClose={onClose}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -254,15 +290,26 @@ export function RenameModal({
   onClose: () => void;
   onRename: (item: DriveItem, newName: string) => Promise<void>;
 }) {
-  if (!item) return null;
-  return <RenameForm key={item.id} item={item} onClose={onClose} onRename={onRename} />;
+  const { item: activeItem, mounted, dataState } = useAnimatedValue(item, 150);
+  if (!mounted || !activeItem) return null;
+  return (
+    <RenameForm
+      key={activeItem.id}
+      open={dataState === "open"}
+      item={activeItem}
+      onClose={onClose}
+      onRename={onRename}
+    />
+  );
 }
 
 function RenameForm({
+  open,
   item,
   onClose,
   onRename,
 }: {
+  open: boolean;
   item: DriveItem;
   onClose: () => void;
   onRename: (item: DriveItem, newName: string) => Promise<void>;
@@ -271,7 +318,7 @@ function RenameForm({
   const [busy, setBusy] = useState(false);
 
   return (
-    <ModalFrame title="Rename" onClose={onClose}>
+    <ModalFrame open={open} title="Rename" onClose={onClose}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -328,13 +375,19 @@ export function MoveModal({
 }) {
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const movingIds = new Set(itemsToMove.map((i) => i.id));
+  const hasItems = itemsToMove.length > 0;
+  const { item: activeItems, mounted, dataState } = useAnimatedValue(
+    hasItems ? itemsToMove : null,
+    150
+  );
 
-  if (itemsToMove.length === 0) return null;
+  if (!mounted || !activeItems) return null;
+  const movingIds = new Set(activeItems.map((i) => i.id));
 
   return (
     <ModalFrame
-      title={`Move ${itemsToMove.length === 1 ? `"${itemsToMove[0].name}"` : `${itemsToMove.length} items`}`}
+      open={dataState === "open"}
+      title={`Move ${activeItems.length === 1 ? `"${activeItems[0].name}"` : `${activeItems.length} items`}`}
       onClose={onClose}
     >
       <div className="space-y-4">
@@ -416,22 +469,34 @@ export function ShareModal({
   onClose: () => void;
   onUpdated: () => Promise<void> | void;
 }) {
-  if (!item) return null;
-  return <ShareModalBody key={item.id} item={item} onClose={onClose} onUpdated={onUpdated} />;
+  const { item: activeItem, mounted, dataState } = useAnimatedValue(item, 150);
+  if (!mounted || !activeItem) return null;
+  return (
+    <ShareModalBody
+      key={activeItem.id}
+      open={dataState === "open"}
+      item={activeItem}
+      onClose={onClose}
+      onUpdated={onUpdated}
+    />
+  );
 }
 
 function ShareModalBody({
+  open,
   item,
   onClose,
   onUpdated,
 }: {
+  open: boolean;
   item: DriveItem;
   onClose: () => void;
   onUpdated: () => Promise<void> | void;
 }) {
-  const [permissions, setPermissions] = useState<ItemPermission[]>([]);
-  const [shareLinks, setShareLinks] = useState<ShareLinkInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cached = getCachedItemDetails(item.id);
+  const [permissions, setPermissions] = useState<ItemPermission[]>(cached?.permissions ?? []);
+  const [shareLinks, setShareLinks] = useState<ShareLinkInfo[]>(cached?.shareLinks ?? []);
+  const [loading, setLoading] = useState(!cached);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<ShareRole>("viewer");
   const [linkRole, setLinkRole] = useState<ShareRole>("viewer");
@@ -449,6 +514,7 @@ function ShareModalBody({
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
+        setCachedItemDetails(item.id, data);
         setPermissions(data.permissions ?? []);
         setShareLinks(data.shareLinks ?? []);
       })
@@ -477,6 +543,7 @@ function ShareModalBody({
       setError(json.error || "Failed to share.");
       return;
     }
+    invalidateDriveCaches(item.id);
     setEmail("");
     setPermissions((prev) => {
       const others = prev.filter((p) => p.id !== json.permission.id);
@@ -537,7 +604,7 @@ function ShareModalBody({
   }
 
   return (
-    <ModalFrame title={`Share "${item.name}"`} onClose={onClose} maxWidth="max-w-lg">
+    <ModalFrame open={open} title={`Share "${item.name}"`} onClose={onClose} maxWidth="max-w-lg">
       <div className="space-y-5 text-xs">
         {error && (
           <div className="rounded-lg bg-[var(--crit-bg)] text-[var(--crit)] px-3 py-2">

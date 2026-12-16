@@ -13,6 +13,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import {
+  getCachedItemDetails,
+  invalidateDriveCaches,
+  setCachedItemDetails,
+} from "@/lib/client-cache";
+import { useAnimatedValue, useBooleanPresence } from "@/lib/use-presence";
 import { formatBytes, getItemVisualKind } from "@/lib/format";
 import type { DriveItem, ItemDetailsResponse } from "@/lib/types";
 import { ItemIcon } from "./ItemIcon";
@@ -31,36 +37,48 @@ interface PreviewModalProps {
 }
 
 export function PreviewModal(props: PreviewModalProps) {
-  if (!props.item) return null;
-  return <PreviewModalBody key={props.item.id} {...props} item={props.item} />;
+  const { item: activeItem, mounted, dataState } = useAnimatedValue(props.item, 150);
+  if (!mounted || !activeItem) return null;
+  return (
+    <PreviewModalBody
+      key={activeItem.id}
+      {...props}
+      item={activeItem}
+      dataState={dataState}
+    />
+  );
 }
 
 function PreviewModalBody({
   item,
+  dataState,
   siblings,
   onClose,
   onSelectSibling,
   onShare,
   onOpenDetails,
   onSaved,
-}: Omit<PreviewModalProps, "item"> & { item: DriveItem }) {
-  const [details, setDetails] = useState<ItemDetailsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+}: Omit<PreviewModalProps, "item"> & { item: DriveItem; dataState: "open" | "closed" }) {
+  const cachedInitial = getCachedItemDetails(item.id);
+  const [details, setDetails] = useState<ItemDetailsResponse | null>(cachedInitial);
+  const [loading, setLoading] = useState(!cachedInitial);
   const [zoom, setZoom] = useState(1);
   const [rotateDeg, setRotateDeg] = useState(0);
   const [showComments, setShowComments] = useState(false);
   const [commentInput, setCommentInput] = useState("");
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const commentsPresence = useBooleanPresence(showComments, 170);
 
   const previewableSiblings = siblings.filter((s) => s.item_type !== "folder");
   const currentIdx = previewableSiblings.findIndex((s) => s.id === item.id);
 
   async function loadItem(id: string) {
-    setLoading(true);
+    if (!getCachedItemDetails(id)) setLoading(true);
     try {
       const res = await fetch(`/api/drive/items/${id}`);
       if (res.ok) {
         const json = (await res.json()) as ItemDetailsResponse;
+        setCachedItemDetails(id, json);
         setDetails(json);
       }
     } finally {
@@ -73,7 +91,10 @@ function PreviewModalBody({
     fetch(`/api/drive/items/${item.id}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((json: ItemDetailsResponse | null) => {
-        if (!cancelled && json) setDetails(json);
+        if (!cancelled && json) {
+          setCachedItemDetails(item.id, json);
+          setDetails(json);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -132,6 +153,7 @@ function PreviewModalBody({
     if (res.ok) {
       setSaveToast(createNewVersion ? "Saved new version snapshot!" : "Saved to cloud!");
       setTimeout(() => setSaveToast(null), 2200);
+      invalidateDriveCaches(activeItem.id);
       await loadItem(activeItem.id);
       await onSaved();
     }
@@ -152,14 +174,17 @@ function PreviewModalBody({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/88 backdrop-blur-sm flex flex-col">
+    <div
+      data-state={dataState}
+      className="vs-lightbox-backdrop fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col"
+    >
       {/* Top Bar */}
       <header className="h-14 px-2.5 sm:px-4 bg-slate-900/90 border-b border-white/10 text-white flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-full hover:bg-white/10 shrink-0"
+            className="vs-pressable p-2 rounded-full hover:bg-white/10 shrink-0"
             aria-label="Close preview"
           >
             <X className="w-5 h-5" />
@@ -216,7 +241,7 @@ function PreviewModalBody({
             type="button"
             onClick={() => setShowComments((s) => !s)}
             aria-label={`Comments (${details?.comments.length ?? 0})`}
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 text-xs font-medium hover:bg-white/10 ${
+            className={`vs-pressable inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 text-xs font-medium hover:bg-white/10 ${
               showComments ? "bg-white/15" : ""
             }`}
           >
@@ -235,7 +260,8 @@ function PreviewModalBody({
               onOpenDetails(activeItem);
               onClose();
             }}
-            className="p-2 rounded-full hover:bg-white/10"
+            aria-label="File details"
+            className="vs-pressable p-2 rounded-full hover:bg-white/10"
             title="File details"
           >
             <Info className="w-4 h-4" />
@@ -245,7 +271,8 @@ function PreviewModalBody({
             <a
               href={details.downloadUrl}
               download={activeItem.name}
-              className="p-2 rounded-full hover:bg-white/10"
+              aria-label="Download file"
+              className="vs-pressable p-2 rounded-full hover:bg-white/10"
               title="Download"
             >
               <Download className="w-4 h-4" />
@@ -256,7 +283,8 @@ function PreviewModalBody({
             <button
               type="button"
               onClick={() => onShare(activeItem)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#0b57d0] hover:bg-[#1a73e8] px-3 sm:px-3.5 py-1.5 text-xs font-medium text-white ml-0.5 sm:ml-1"
+              aria-label="Share file"
+              className="vs-pressable inline-flex items-center gap-1.5 rounded-full bg-[#0b57d0] hover:bg-[#1a73e8] px-3 sm:px-3.5 py-1.5 text-xs font-medium text-white ml-0.5 sm:ml-1"
             >
               <Share2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Share</span>
@@ -266,13 +294,16 @@ function PreviewModalBody({
       </header>
 
       {/* Main Viewer Body */}
-      <div className="flex-1 min-h-0 flex relative">
+      <div
+        data-state={dataState}
+        className="vs-lightbox flex-1 min-h-0 flex relative"
+      >
         {/* Previous / Next Navigation Arrows */}
         {currentIdx > 0 && (
           <button
             type="button"
             onClick={() => onSelectSibling(previewableSiblings[currentIdx - 1])}
-            className="hidden md:flex absolute left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white items-center justify-center border border-white/15"
+            className="vs-pressable hidden md:flex absolute left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white items-center justify-center border border-white/15"
             aria-label="Previous file"
           >
             <ChevronLeft className="w-5 h-5" />
@@ -282,7 +313,7 @@ function PreviewModalBody({
           <button
             type="button"
             onClick={() => onSelectSibling(previewableSiblings[currentIdx + 1])}
-            className="hidden md:flex absolute right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white items-center justify-center border border-white/15"
+            className="vs-pressable hidden md:flex absolute right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 text-white items-center justify-center border border-white/15"
             aria-label="Next file"
           >
             <ChevronRight className="w-5 h-5" />
@@ -290,7 +321,10 @@ function PreviewModalBody({
         )}
 
         {/* Content Viewport */}
-        <div className="flex-1 min-w-0 p-3 sm:p-6 flex items-center justify-center overflow-auto">
+        <div
+          key={activeItem.id}
+          className="vs-view-enter flex-1 min-w-0 p-3 sm:p-6 flex items-center justify-center overflow-auto overscroll-contain"
+        >
           {loading && !details ? (
             <div className="text-sm text-white/70">Loading preview…</div>
           ) : kind === "doc" && details?.inlineContent !== null && details?.inlineContent !== undefined ? (
@@ -380,14 +414,17 @@ function PreviewModalBody({
         </div>
 
         {/* Slide-out Comments Sidebar (overlay sheet on <lg, docked sidebar on lg+) */}
-        {showComments && (
-          <aside className="fixed inset-0 z-30 lg:static lg:inset-auto lg:z-auto lg:w-80 bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] flex flex-col shrink-0">
+        {commentsPresence.mounted && (
+          <aside
+            data-state={commentsPresence.dataState}
+            className="vs-drawer-panel fixed inset-0 z-30 lg:static lg:inset-auto lg:z-auto lg:w-80 bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] flex flex-col shrink-0"
+          >
             <div className="px-4 py-3 border-b border-[var(--border-hairline)] font-semibold text-sm text-[var(--ink-primary)] flex items-center justify-between">
               <span>Comments ({details?.comments.length ?? 0})</span>
               <button
                 type="button"
                 onClick={() => setShowComments(false)}
-                className="lg:hidden p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+                className="vs-pressable lg:hidden p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
                 aria-label="Close comments"
               >
                 <X className="w-4 h-4" />

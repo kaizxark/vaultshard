@@ -83,18 +83,81 @@ export async function copyStorageObject(
   }
 }
 
+const SIGNED_PREVIEW_CACHE = new Map<string, { url: string; exp: number }>();
+
 export async function createSignedPreviewUrl(
   bucket: string,
   storagePath: string,
   expiresInSec = 3600
 ): Promise<string | null> {
   if (!bucket || !storagePath) return null;
+  const cacheKey = `${bucket}:${storagePath}`;
+  const now = Date.now();
+  const cached = SIGNED_PREVIEW_CACHE.get(cacheKey);
+  if (cached && cached.exp > now) return cached.url;
+
   const storage = getServiceStorage();
   const { data, error } = await storage.storage
     .from(bucket)
     .createSignedUrl(storagePath, expiresInSec);
   if (error || !data) return null;
+  if (SIGNED_PREVIEW_CACHE.size > 1000) SIGNED_PREVIEW_CACHE.clear();
+  SIGNED_PREVIEW_CACHE.set(cacheKey, {
+    url: data.signedUrl,
+    exp: now + Math.min(expiresInSec * 1000 * 0.4, 15 * 60 * 1000),
+  });
   return data.signedUrl;
+}
+
+export async function createSignedPreviewUrlsBatch(
+  bucket: string,
+  paths: string[],
+  expiresInSec = 3600
+): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>();
+  if (!bucket || paths.length === 0) return result;
+
+  const now = Date.now();
+  const missing: string[] = [];
+  for (const p of paths) {
+    if (!p) continue;
+    const cached = SIGNED_PREVIEW_CACHE.get(`${bucket}:${p}`);
+    if (cached && cached.exp > now) {
+      result.set(p, cached.url);
+    } else {
+      missing.push(p);
+    }
+  }
+
+  if (missing.length === 0) return result;
+
+  const storage = getServiceStorage();
+  const { data, error } = await storage.storage
+    .from(bucket)
+    .createSignedUrls(missing, expiresInSec);
+
+  const ttlMs = Math.min(expiresInSec * 1000 * 0.4, 15 * 60 * 1000);
+  if (!error && Array.isArray(data)) {
+    if (SIGNED_PREVIEW_CACHE.size > 1000) SIGNED_PREVIEW_CACHE.clear();
+    for (const entry of data) {
+      if (entry.path && entry.signedUrl) {
+        result.set(entry.path, entry.signedUrl);
+        SIGNED_PREVIEW_CACHE.set(`${bucket}:${entry.path}`, {
+          url: entry.signedUrl,
+          exp: now + ttlMs,
+        });
+      }
+    }
+    return result;
+  }
+
+  // Fallback for unexpected batch error
+  await Promise.all(
+    missing.map(async (p) => {
+      result.set(p, await createSignedPreviewUrl(bucket, p, expiresInSec));
+    })
+  );
+  return result;
 }
 
 export async function createSignedDownloadUrl(

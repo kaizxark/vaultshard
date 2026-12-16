@@ -24,9 +24,10 @@ interface FileRowProps {
   onDownload: (item: DriveItem) => void;
   onDragStartItem: (e: React.DragEvent, item: DriveItem) => void;
   onDropOnFolder: (e: React.DragEvent, targetFolder: DriveItem) => void;
+  onPrefetch?: (item: DriveItem) => void;
 }
 
-export function FileRow({
+export const FileRow = React.memo(function FileRow({
   item,
   selected,
   onSelect,
@@ -37,6 +38,7 @@ export function FileRow({
   onDownload,
   onDragStartItem,
   onDropOnFolder,
+  onPrefetch,
 }: FileRowProps) {
   const [dropActive, setDropActive] = useState(false);
   const isFolder = item.item_type === "folder";
@@ -45,6 +47,7 @@ export function FileRow({
   return (
     <tr
       draggable
+      onPointerEnter={() => onPrefetch?.(item)}
       onDragStart={(e) => onDragStartItem(e, item)}
       onDragOver={
         isFolder
@@ -72,7 +75,7 @@ export function FileRow({
         e.preventDefault();
         onContextMenu(e, item);
       }}
-      className={`group border-b border-[var(--border-hairline)] cursor-pointer select-none transition-colors ${
+      className={`vs-row group border-b border-[var(--border-hairline)] cursor-pointer select-none ${
         dropActive
           ? "bg-[var(--accent-soft)]"
           : selected
@@ -159,7 +162,7 @@ export function FileRow({
               onShare(item);
             }}
             title="Share"
-            className="hidden sm:inline-flex p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="vs-row-reveal vs-pressable hidden sm:inline-flex p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <Share2 className="w-3.5 h-3.5" />
           </button>
@@ -170,7 +173,7 @@ export function FileRow({
               onDownload(item);
             }}
             title={isFolder ? "Download folder as ZIP" : "Download"}
-            className="hidden sm:inline-flex p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="vs-row-reveal vs-pressable hidden sm:inline-flex p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <Download className="w-3.5 h-3.5" />
           </button>
@@ -181,12 +184,12 @@ export function FileRow({
               onToggleStar(item);
             }}
             title={item.starred ? "Remove from Starred" : "Add to Starred"}
-            className={`hidden sm:inline-flex p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
-              item.starred ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            }`}
+            data-pinned={item.starred ? "true" : "false"}
+            className="vs-row-reveal vs-pressable hidden sm:inline-flex p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
             <Star
-              className={`w-3.5 h-3.5 ${
+              data-starred={item.starred ? "true" : "false"}
+              className={`vs-star-pop w-3.5 h-3.5 ${
                 item.starred ? "fill-amber-400 text-amber-500" : "text-[var(--ink-secondary)]"
               }`}
             />
@@ -198,7 +201,7 @@ export function FileRow({
               onContextMenu(e, item);
             }}
             aria-label="More actions"
-            className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="vs-pressable p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
@@ -206,4 +209,4 @@ export function FileRow({
       </td>
     </tr>
   );
-}
+});
