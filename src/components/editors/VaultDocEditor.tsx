@@ -54,6 +54,16 @@ function parseDocPayload(raw: string, filename: string): VaultDocPayload {
   };
 }
 
+function htmlToPlain(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function VaultDocEditor({
   filename,
   initialRaw,
@@ -62,11 +72,12 @@ export function VaultDocEditor({
 }: VaultDocEditorProps) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const initialDoc = parseDocPayload(initialRaw, filename);
+  const initialPlain = htmlToPlain(initialDoc.html) || initialDoc.plainText;
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [stats, setStats] = useState({
-    words: initialDoc.wordCount || 0,
-    chars: initialDoc.plainText.length,
+    words: initialPlain ? initialPlain.split(/\s+/).filter(Boolean).length : 0,
+    chars: initialPlain.length,
   });
   const [lastSaved, setLastSaved] = useState<string | null>(null);
 

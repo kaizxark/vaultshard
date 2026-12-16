@@ -68,7 +68,9 @@ export function FileCard({
           <div className="min-w-0">
             <div className="text-[13.5px] font-medium truncate">{item.name}</div>
             <div className="text-[11px] text-[var(--ink-muted)] flex items-center gap-1.5">
-              <span>{item.child_count ?? 0} items</span>
+              <span>
+                {item.child_count ?? 0} {(item.child_count ?? 0) === 1 ? "item" : "items"}
+              </span>
               {item.is_shared && (
                 <Users className="w-3 h-3 text-[var(--accent)]" aria-label="Shared folder" />
               )}

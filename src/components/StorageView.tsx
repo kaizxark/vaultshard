@@ -180,7 +180,9 @@ export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
               <div className="text-sm font-semibold font-mono text-[var(--ink-primary)]">
                 {formatBytes(cat.bytes)}
               </div>
-              <div className="text-[11px] text-[var(--ink-muted)]">{cat.count} files</div>
+              <div className="text-[11px] text-[var(--ink-muted)]">
+                {cat.count} {cat.count === 1 ? "file" : "files"}
+              </div>
             </div>
           ))}
         </div>

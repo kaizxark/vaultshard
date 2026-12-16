@@ -519,12 +519,15 @@ export function DriveWorkspace() {
     storageSummary && storageSummary.quotaBytes > 0
       ? Math.min(100, (storageSummary.usedBytes / storageSummary.quotaBytes) * 100)
       : 0;
-  const activeBreadcrumbs = data?.breadcrumbs ?? [{ id: null, name: "My Drive" }];
+  const activeBreadcrumbs =
+    view === "storage"
+      ? [{ id: null, name: "Storage & Multi-Cloud Vault" }]
+      : data?.breadcrumbs ?? [{ id: null, name: "My Drive" }];
   const currentFolderName = activeBreadcrumbs[activeBreadcrumbs.length - 1]?.name || "My Drive";
 
   return (
     <div
-      className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-shell)] text-[var(--ink-primary)]"
+      className="h-screen w-full overflow-hidden flex flex-col bg-[var(--bg-shell)] text-[var(--ink-primary)]"
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -620,15 +623,15 @@ export function DriveWorkspace() {
         </div>
 
         {/* Pill Search Bar */}
-        <div className="flex-1 max-w-2xl relative">
-          <div className="flex items-center gap-2 rounded-full bg-[var(--bg-search)] focus-within:bg-[var(--bg-surface)] focus-within:shadow-[var(--shadow-card)] border border-transparent focus-within:border-[var(--border-hairline)] px-4 h-11 transition-all">
+        <div className="flex-1 min-w-0 max-w-2xl relative">
+          <div className="flex items-center gap-2 rounded-full bg-[var(--bg-search)] focus-within:bg-[var(--bg-surface)] focus-within:shadow-[var(--shadow-card)] border border-transparent focus-within:border-[var(--border-hairline)] px-3 sm:px-4 h-11 transition-all">
             <Search className="w-4 h-4 text-[var(--ink-secondary)] shrink-0" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search in VaultShard Drive…"
-              className="flex-1 bg-transparent text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
+              className="flex-1 min-w-0 bg-transparent text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
             />
             {searchQuery && (
               <button
@@ -946,46 +949,117 @@ export function DriveWorkspace() {
             </div>
           )}
 
-          {/* View Header + Breadcrumbs + Toolbar */}
-          <div className="px-4 sm:px-6 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3 shrink-0">
-            {/* Breadcrumb Trail */}
-            <div className="flex items-center gap-1 flex-wrap min-w-0">
-              {activeBreadcrumbs.map((crumb, idx) => {
-                const isLast = idx === activeBreadcrumbs.length - 1;
-                return (
-                  <React.Fragment key={`${crumb.id ?? "root"}-${idx}`}>
-                    {idx > 0 && (
-                      <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigateTo(
-                          view === "shared" && crumb.id ? "shared" : view === "home" || view === "recent" || view === "starred" || view === "trash" || view === "storage" ? view : "my-drive",
-                          crumb.id
-                        )
-                      }
-                      onDragOver={(e) => {
-                        if (view === "my-drive") e.preventDefault();
-                      }}
-                      onDrop={(e) => {
-                        if (view === "my-drive") {
-                          e.preventDefault();
-                          handleDropOnFolderId(e, crumb.id);
+          {/* View Header + Breadcrumbs / In-Place Selection Toolbar (zero layout shift!) */}
+          <div className="px-4 sm:px-6 min-h-[56px] py-2 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+            {selectedItems.length > 0 && view !== "storage" ? (
+              <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-3 py-1 text-xs">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="p-1 rounded-full hover:bg-black/10"
+                    aria-label="Clear selection"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <span className="font-semibold">{selectedItems.length} selected</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {view === "trash" ? (
+                    <>
+                      <ActionPill
+                        icon={<RotateCcw className="w-3.5 h-3.5" />}
+                        label="Restore"
+                        onClick={() => handleBatchAction("restore", selectedIds)}
+                      />
+                      <ActionPill
+                        icon={<Trash2 className="w-3.5 h-3.5 text-[var(--crit)]" />}
+                        label="Delete forever"
+                        onClick={() => handleBatchAction("delete", selectedIds)}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      {selectedItems.length === 1 && (
+                        <ActionPill
+                          icon={<Share2 className="w-3.5 h-3.5" />}
+                          label="Share"
+                          onClick={() => setShareItem(selectedItems[0])}
+                        />
+                      )}
+                      <ActionPill
+                        icon={<Download className="w-3.5 h-3.5" />}
+                        label={selectedItems.length > 1 ? "Download ZIP" : "Download"}
+                        onClick={() => handleDownloadItems(selectedItems)}
+                      />
+                      <ActionPill
+                        icon={<FolderInput className="w-3.5 h-3.5" />}
+                        label="Move"
+                        onClick={() => setMoveItems(selectedItems)}
+                      />
+                      <ActionPill
+                        icon={<Star className="w-3.5 h-3.5" />}
+                        label="Star"
+                        onClick={() => handleBatchAction("star", selectedIds)}
+                      />
+                      <ActionPill
+                        icon={<Trash2 className="w-3.5 h-3.5 text-[var(--crit)]" />}
+                        label="Trash"
+                        onClick={() => handleBatchAction("trash", selectedIds)}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* Breadcrumb Trail */
+              <div className="flex items-center gap-1 flex-wrap min-w-0">
+                {activeBreadcrumbs.map((crumb, idx) => {
+                  const isLast = idx === activeBreadcrumbs.length - 1;
+                  return (
+                    <React.Fragment key={`${crumb.id ?? "root"}-${idx}`}>
+                      {idx > 0 && (
+                        <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigateTo(
+                            view === "shared" && crumb.id
+                              ? "shared"
+                              : view === "home" ||
+                                  view === "recent" ||
+                                  view === "starred" ||
+                                  view === "trash" ||
+                                  view === "storage"
+                                ? view
+                                : "my-drive",
+                            crumb.id
+                          )
                         }
-                      }}
-                      className={`px-2.5 py-1 rounded-full text-[15px] sm:text-[17px] transition-colors truncate max-w-[200px] ${
-                        isLast
-                          ? "font-semibold text-[var(--ink-primary)]"
-                          : "font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
-                      }`}
-                    >
-                      {crumb.name}
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-            </div>
+                        onDragOver={(e) => {
+                          if (view === "my-drive") e.preventDefault();
+                        }}
+                        onDrop={(e) => {
+                          if (view === "my-drive") {
+                            e.preventDefault();
+                            handleDropOnFolderId(e, crumb.id);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[15px] sm:text-[17px] transition-colors truncate max-w-[200px] ${
+                          isLast
+                            ? "font-semibold text-[var(--ink-primary)]"
+                            : "font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        {crumb.name}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
 
             {/* View Controls */}
             {view !== "storage" && (
@@ -1082,69 +1156,6 @@ export function DriveWorkspace() {
               </div>
             )}
           </div>
-
-          {/* Multi-Selection Action Bar */}
-          {selectedItems.length > 0 && view !== "storage" && (
-            <div className="mx-4 sm:mx-6 mt-3 px-4 py-2 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedIds([])}
-                  className="p-1 rounded-full hover:bg-black/10"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-                <span className="font-semibold">{selectedItems.length} selected</span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                {view === "trash" ? (
-                  <>
-                    <ActionPill
-                      icon={<RotateCcw className="w-3.5 h-3.5" />}
-                      label="Restore"
-                      onClick={() => handleBatchAction("restore", selectedIds)}
-                    />
-                    <ActionPill
-                      icon={<Trash2 className="w-3.5 h-3.5 text-[var(--crit)]" />}
-                      label="Delete forever"
-                      onClick={() => handleBatchAction("delete", selectedIds)}
-                    />
-                  </>
-                ) : (
-                  <>
-                    {selectedItems.length === 1 && (
-                      <ActionPill
-                        icon={<Share2 className="w-3.5 h-3.5" />}
-                        label="Share"
-                        onClick={() => setShareItem(selectedItems[0])}
-                      />
-                    )}
-                    <ActionPill
-                      icon={<Download className="w-3.5 h-3.5" />}
-                      label={selectedItems.length > 1 ? "Download ZIP" : "Download"}
-                      onClick={() => handleDownloadItems(selectedItems)}
-                    />
-                    <ActionPill
-                      icon={<FolderInput className="w-3.5 h-3.5" />}
-                      label="Move"
-                      onClick={() => setMoveItems(selectedItems)}
-                    />
-                    <ActionPill
-                      icon={<Star className="w-3.5 h-3.5" />}
-                      label="Star"
-                      onClick={() => handleBatchAction("star", selectedIds)}
-                    />
-                    <ActionPill
-                      icon={<Trash2 className="w-3.5 h-3.5 text-[var(--crit)]" />}
-                      label="Trash"
-                      onClick={() => handleBatchAction("trash", selectedIds)}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
-          )}
 
           {/* Main Workspace Scrollable Area */}
           <div

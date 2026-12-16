@@ -566,17 +566,26 @@ export async function createNativeDoc(params: {
     if (!finalName.endsWith(".vdoc")) finalName = `${finalName}.vdoc`;
     ext = "vdoc";
     mimeType = "application/vnd.vaultshard.doc+json";
+    const docHtml =
+      params.initialContent ||
+      `<h1>${finalName.replace(/\.vdoc$/i, "")}</h1><p>Start writing your cloud document here...</p>`;
+    const docPlain = docHtml
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/\s+/g, " ")
+      .trim();
+    const docWords = docPlain ? docPlain.split(/\s+/).length : 0;
     const docPayload: VaultDocPayload = {
       title: finalName.replace(/\.vdoc$/i, ""),
-      html:
-        params.initialContent ||
-        `<h1>${finalName.replace(/\.vdoc$/i, "")}</h1><p>Start writing your cloud document here...</p>`,
-      plainText: `${finalName.replace(/\.vdoc$/i, "")} Start writing your cloud document here...`,
+      html: docHtml,
+      plainText: docPlain,
       updatedAt: now,
-      wordCount: 7,
+      wordCount: docWords,
     };
     payloadText = JSON.stringify(docPayload, null, 2);
-    plainText = docPayload.plainText;
+    plainText = docPlain;
   } else if (params.itemType === "sheet") {
     if (!finalName.endsWith(".vsheet")) finalName = `${finalName}.vsheet`;
     ext = "vsheet";

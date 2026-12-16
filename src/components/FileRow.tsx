@@ -142,7 +142,9 @@ export function FileRow({
 
       {/* Size */}
       <td className="hidden lg:table-cell py-2.5 px-3 text-[12.5px] font-mono text-[var(--ink-muted)] whitespace-nowrap">
-        {isFolder ? `${item.child_count ?? 0} items` : formatBytes(item.size_bytes)}
+        {isFolder
+          ? `${item.child_count ?? 0} ${(item.child_count ?? 0) === 1 ? "item" : "items"}`
+          : formatBytes(item.size_bytes)}
       </td>
 
       {/* Quick Hover Actions + Kebab */}
