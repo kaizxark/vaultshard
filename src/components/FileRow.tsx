@@ -141,6 +141,7 @@ export const FileRow = React.memo(function FileRow({
       <td
         className="hidden sm:table-cell py-2.5 px-3 text-[12.5px] text-[var(--ink-muted)] whitespace-nowrap"
         title={formatExactDate(item.updated_at)}
+        suppressHydrationWarning
       >
         {formatRelativeTime(item.updated_at)}
       </td>

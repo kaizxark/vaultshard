@@ -237,7 +237,9 @@ export const FileCard = React.memo(function FileCard({
           >
             {item.owner_name.slice(0, 1).toUpperCase()}
           </span>
-          <span className="truncate">{formatRelativeTime(item.updated_at)}</span>
+          <span className="truncate" suppressHydrationWarning>
+            {formatRelativeTime(item.updated_at)}
+          </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0 font-mono">
           {item.is_shared && (

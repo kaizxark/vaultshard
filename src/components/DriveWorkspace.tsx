@@ -77,7 +77,7 @@ import { PreviewModal } from "./PreviewModal";
 import { StorageView } from "./StorageView";
 import { DragDropOverlay, UploadManager } from "./UploadManager";
 
-const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const COLLATOR = new Intl.Collator("en-US", { numeric: true, sensitivity: "base" });
 
 const VIEW_NAV: Array<{ id: DriveView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "home", label: "Home", icon: Home },
@@ -702,6 +702,8 @@ export function DriveWorkspace({ initialData }: { initialData?: DriveListPayload
       if (e.key === "Escape") {
         setSelectedIds([]);
         setNewMenuOpen(false);
+        setMobileFabOpen(false);
+        setMobileNavOpen(false);
         return;
       }
 
@@ -1712,7 +1714,7 @@ export function DriveWorkspace({ initialData }: { initialData?: DriveListPayload
           type="button"
           onClick={() => setMobileFabOpen((o) => !o)}
           aria-label="Create or upload"
-          className="vs-pressable w-14 h-14 rounded-2xl bg-[var(--accent)] text-white shadow-[var(--shadow-float)] flex items-center justify-center hover:bg-[var(--accent-hover)]"
+          className="vs-pressable relative z-40 w-14 h-14 rounded-2xl bg-[var(--accent)] text-white shadow-[var(--shadow-float)] flex items-center justify-center hover:bg-[var(--accent-hover)]"
         >
           <Plus
             className={`w-6 h-6 transition-transform duration-200 ${mobileFabOpen ? "rotate-45" : ""}`}
