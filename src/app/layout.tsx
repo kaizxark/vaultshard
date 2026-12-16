@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "VaultShard — Distributed Cloud Storage & Fault-Tolerant Console",
+  title: "VaultShard Drive — Intelligent Cloud Storage & Workspace",
   description:
-    "Chunked multi-node cloud storage with SHA-256 verification, weighted node scoring, automated replica healing, versioning, and secure sharing.",
+    "Full-featured cloud drive with nested folders, direct-to-cloud uploads, built-in Docs & Formula Sheets, granular sharing, version history, and multi-cloud cryptographic redundancy.",
 };
 
 export default function RootLayout({
@@ -24,8 +24,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
-      <body className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`} suppressHydrationWarning>
+      <body className="min-h-screen antialiased">
         {children}
       </body>
     </html>

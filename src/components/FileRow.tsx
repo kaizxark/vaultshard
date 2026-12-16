@@ -1,0 +1,205 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  Download,
+  MoreVertical,
+  Share2,
+  ShieldCheck,
+  Star,
+  Users,
+} from "lucide-react";
+import { formatBytes, formatExactDate, formatRelativeTime } from "@/lib/format";
+import type { DriveItem } from "@/lib/types";
+import { ItemIcon } from "./ItemIcon";
+
+interface FileRowProps {
+  item: DriveItem;
+  selected: boolean;
+  onSelect: (e: React.MouseEvent, item: DriveItem) => void;
+  onOpen: (item: DriveItem) => void;
+  onContextMenu: (e: React.MouseEvent, item: DriveItem) => void;
+  onToggleStar: (item: DriveItem) => void;
+  onShare: (item: DriveItem) => void;
+  onDownload: (item: DriveItem) => void;
+  onDragStartItem: (e: React.DragEvent, item: DriveItem) => void;
+  onDropOnFolder: (e: React.DragEvent, targetFolder: DriveItem) => void;
+}
+
+export function FileRow({
+  item,
+  selected,
+  onSelect,
+  onOpen,
+  onContextMenu,
+  onToggleStar,
+  onShare,
+  onDownload,
+  onDragStartItem,
+  onDropOnFolder,
+}: FileRowProps) {
+  const [dropActive, setDropActive] = useState(false);
+  const isFolder = item.item_type === "folder";
+  const isVaultMirrored = Boolean(item.mirror_url || item.mirror_path);
+
+  return (
+    <tr
+      draggable
+      onDragStart={(e) => onDragStartItem(e, item)}
+      onDragOver={
+        isFolder
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDropActive(true);
+            }
+          : undefined
+      }
+      onDragLeave={isFolder ? () => setDropActive(false) : undefined}
+      onDrop={
+        isFolder
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDropActive(false);
+              onDropOnFolder(e, item);
+            }
+          : undefined
+      }
+      onClick={(e) => onSelect(e, item)}
+      onDoubleClick={() => onOpen(item)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onContextMenu(e, item);
+      }}
+      className={`group border-b border-[var(--border-hairline)] cursor-pointer select-none transition-colors ${
+        dropActive
+          ? "bg-[var(--accent-soft)]"
+          : selected
+            ? "bg-[var(--bg-selected)]/70"
+            : "hover:bg-[var(--bg-hover)]/65"
+      }`}
+    >
+      {/* Name */}
+      <td className="py-2.5 pl-4 pr-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <ItemIcon item={item} size="md" />
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="text-[13.5px] font-medium text-[var(--ink-primary)] truncate max-w-[260px] sm:max-w-[380px]">
+              {item.name}
+            </span>
+            {item.is_shared && (
+              <span
+                title="Shared"
+                className="inline-flex items-center text-[var(--accent)] shrink-0"
+              >
+                <Users className="w-3.5 h-3.5" />
+              </span>
+            )}
+            {isVaultMirrored && (
+              <span
+                title="Multi-Cloud Vault Protected"
+                className="hidden sm:inline-flex items-center gap-0.5 rounded-full bg-[var(--ok-bg)] text-[var(--ok)] px-1.5 py-0.5 text-[10px] font-medium shrink-0"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                Vault
+              </span>
+            )}
+            {item.tags.slice(0, 2).map((tag) => (
+              <span
+                key={tag}
+                className="hidden md:inline-flex items-center rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)] shrink-0"
+              >
+                #{tag}
+              </span>
+            ))}
+          </div>
+        </div>
+      </td>
+
+      {/* Owner */}
+      <td className="hidden md:table-cell py-2.5 px-3 text-[12.5px] text-[var(--ink-secondary)]">
+        <div className="flex items-center gap-2">
+          <span
+            className="w-5 h-5 rounded-full text-white text-[10px] font-semibold flex items-center justify-center shrink-0"
+            style={{ backgroundColor: item.owner_color }}
+          >
+            {item.owner_name.slice(0, 1).toUpperCase()}
+          </span>
+          <span className="truncate max-w-[140px]">
+            {item.role === "owner" ? "me" : item.owner_name}
+          </span>
+        </div>
+      </td>
+
+      {/* Modified */}
+      <td
+        className="hidden sm:table-cell py-2.5 px-3 text-[12.5px] text-[var(--ink-muted)] whitespace-nowrap"
+        title={formatExactDate(item.updated_at)}
+      >
+        {formatRelativeTime(item.updated_at)}
+      </td>
+
+      {/* Size */}
+      <td className="hidden lg:table-cell py-2.5 px-3 text-[12.5px] font-mono text-[var(--ink-muted)] whitespace-nowrap">
+        {isFolder ? `${item.child_count ?? 0} items` : formatBytes(item.size_bytes)}
+      </td>
+
+      {/* Quick Hover Actions + Kebab */}
+      <td className="py-2 pl-2 pr-3 text-right whitespace-nowrap">
+        <div className="inline-flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onShare(item);
+            }}
+            title="Share"
+            className="p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDownload(item);
+            }}
+            title={isFolder ? "Download folder as ZIP" : "Download"}
+            className="p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+          >
+            <Download className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleStar(item);
+            }}
+            title={item.starred ? "Remove from Starred" : "Add to Starred"}
+            className={`p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
+              item.starred ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            }`}
+          >
+            <Star
+              className={`w-3.5 h-3.5 ${
+                item.starred ? "fill-amber-400 text-amber-500" : "text-[var(--ink-secondary)]"
+              }`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onContextMenu(e, item);
+            }}
+            aria-label="More actions"
+            className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+          >
+            <MoreVertical className="w-4 h-4" />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+}

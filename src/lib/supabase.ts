@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import type { DriveActor } from "./types";
 
 function getEnv(name: string): string {
   const val = process.env[name]?.trim();
@@ -53,53 +54,99 @@ export async function getAuthSessionClient() {
   );
 }
 
-export interface ActiveActor {
-  id: string;
-  email: string;
-  username: string;
-  isDemo: boolean;
+const AVATAR_COLORS = [
+  "#1a73e8",
+  "#188038",
+  "#d93025",
+  "#8e24aa",
+  "#039be5",
+  "#e37400",
+];
+
+function pickColorForEmail(email: string): string {
+  let hash = 0;
+  for (let i = 0; i < email.length; i++) {
+    hash = (hash * 31 + email.charCodeAt(i)) | 0;
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
 }
 
-export async function getActiveActor(): Promise<ActiveActor> {
+export async function getActiveActor(): Promise<DriveActor> {
   const demoId = getEnv("VAULTSHARD_DEMO_USER_ID");
-  const demoEmail = process.env.VAULTSHARD_DEMO_EMAIL?.trim() || "demo@vaultshard.vercel.app";
+  const demoEmail =
+    process.env.VAULTSHARD_DEMO_EMAIL?.trim() || "demo@vaultshard.vercel.app";
 
   try {
     const supa = await getAuthSessionClient();
     const {
       data: { user },
     } = await supa.auth.getUser();
+
     if (user && user.email) {
+      const normalizedEmail = user.email.trim().toLowerCase();
       const username =
         (user.user_metadata?.username as string | undefined) ||
-        user.email.split("@")[0] ||
-        "operator";
+        normalizedEmail.split("@")[0] ||
+        "drive-user";
+      const displayName =
+        (user.user_metadata?.display_name as string | undefined) ||
+        (user.user_metadata?.name as string | undefined) ||
+        username;
+
       const db = getServiceDb();
-      await db.from("users").upsert(
-        {
-          user_id: user.id,
-          username,
-          email: user.email,
-          password_hash: "supabase_auth",
-          role: user.id === demoId ? "demo" : "user",
-        },
-        { onConflict: "user_id" }
-      );
+      const { data: existingUser } = await db
+        .from("users")
+        .select("user_id, display_name, avatar_color, quota_bytes")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      const avatarColor = existingUser?.avatar_color || pickColorForEmail(normalizedEmail);
+      const quotaBytes = Number(existingUser?.quota_bytes || 5368709120);
+
+      if (!existingUser) {
+        await db.from("users").upsert(
+          {
+            user_id: user.id,
+            username,
+            display_name: displayName,
+            email: normalizedEmail,
+            password_hash: "supabase_auth",
+            role: user.id === demoId ? "demo" : "user",
+            avatar_color: avatarColor,
+            quota_bytes: quotaBytes,
+          },
+          { onConflict: "user_id" }
+        );
+      }
+
+      // Automatically claim any pending shares sent to this email
+      await db
+        .from("item_permissions")
+        .update({ grantee_user_id: user.id })
+        .eq("grantee_email", normalizedEmail)
+        .is("grantee_user_id", null);
+
       return {
         id: user.id,
-        email: user.email,
+        email: normalizedEmail,
         username,
+        displayName: existingUser?.display_name || displayName,
+        avatarColor,
+        quotaBytes,
         isDemo: user.id === demoId,
       };
     }
   } catch {
-    // Fallback to demo cluster identity when no auth cookies exist
+    // Fallback to Demo Drive workspace when unauthenticated
   }
 
   return {
     id: demoId,
     email: demoEmail,
-    username: "demo-cluster",
+    username: "demo-workspace",
+    displayName: "Demo Workspace",
+    avatarColor: "#1a73e8",
+    quotaBytes: 5368709120,
     isDemo: true,
   };
 }

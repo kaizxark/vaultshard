@@ -1,166 +1,220 @@
-export type NodeStatus = "healthy" | "degraded" | "offline";
-export type StorageDriver = "vercel_blob" | "supabase_storage";
-export type ReplicaStatus = "active" | "corrupted" | "orphaned" | "recovering";
-export type FileHealthStatus =
-  | "healthy"
-  | "under_replicated"
-  | "degraded"
-  | "corrupted"
-  | "uploading";
+export type DriveItemType = "folder" | "file" | "doc" | "sheet" | "code";
+export type PermissionRole = "owner" | "editor" | "commenter" | "viewer";
+export type ShareRole = "viewer" | "commenter" | "editor";
+export type DriveView =
+  | "home"
+  | "my-drive"
+  | "shared"
+  | "recent"
+  | "starred"
+  | "trash"
+  | "storage";
 
-export type EventSeverity = "info" | "success" | "warning" | "critical";
+export type UploadStatus = "pending" | "ready" | "error";
 
-export interface StorageNode {
-  node_id: string;
-  node_name: string;
-  node_address: string;
-  storage_driver: StorageDriver;
-  bucket_or_store: string;
-  region: string;
-  capacity_bytes: number;
-  used_storage: number;
-  status: NodeStatus;
-  latency_ms: number;
-  weight_score: number;
-  last_heartbeat: string;
-  created_at: string;
+export interface DriveActor {
+  id: string;
+  email: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  quotaBytes: number;
+  isDemo: boolean;
 }
 
-export interface NodeScoreBreakdown {
-  node_id: string;
-  node_name: string;
-  status: NodeStatus;
-  free_ratio_score: number;
-  headroom_score: number;
-  health_latency_score: number;
-  anti_affinity_score: number;
-  total_score: number;
-  eligible: boolean;
-  reason?: string;
+export interface BreadcrumbNode {
+  id: string | null;
+  name: string;
 }
 
-export interface VaultFile {
-  file_id: string;
-  filename: string;
-  mime_type: string;
-  file_size: number;
+export interface FolderTreeNode {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  folder_color: string | null;
+  has_children?: boolean;
+}
+
+export interface DriveItem {
+  id: string;
   owner_id: string;
+  parent_id: string | null;
+  name: string;
+  item_type: DriveItemType;
+  mime_type: string;
+  extension: string;
+  size_bytes: number;
+  storage_bucket: string | null;
+  storage_path: string | null;
+  mirror_url: string | null;
+  mirror_bucket: string | null;
+  mirror_path: string | null;
+  checksum_sha256: string | null;
   current_version: number;
-  replication_factor: number;
-  chunk_size_bytes: number;
-  is_public_demo: boolean;
-  status: FileHealthStatus;
+  folder_color: string | null;
+  tags: string[];
+  description: string;
+  content_text: string;
+  metadata: Record<string, unknown>;
+  upload_status: UploadStatus;
+  is_demo: boolean;
+  trashed_at: string | null;
+  original_parent_id: string | null;
+  last_opened_at: string;
   created_at: string;
   updated_at: string;
+  // Computed fields returned by API
+  starred: boolean;
+  role: PermissionRole;
+  owner_name: string;
+  owner_email: string;
+  owner_color: string;
+  child_count?: number;
+  share_count?: number;
+  is_shared?: boolean;
+  thumbnail_url?: string | null;
 }
 
-export interface FileVersion {
-  version_id: string;
-  file_id: string;
+export interface ItemVersion {
+  id: string;
+  item_id: string;
   version_number: number;
-  file_size: number;
-  file_checksum: string;
-  chunk_count: number;
-  notes: string | null;
+  size_bytes: number;
+  storage_bucket: string | null;
+  storage_path: string | null;
+  mirror_url: string | null;
+  checksum_sha256: string;
+  created_by: string | null;
+  created_by_name?: string;
+  note: string | null;
   created_at: string;
 }
 
-export interface FileChunk {
-  chunk_id: string;
-  file_id: string;
-  version_id: string;
-  chunk_index: number;
-  chunk_size: number;
-  checksum: string;
+export interface ItemPermission {
+  id: string;
+  item_id: string;
+  grantee_email: string;
+  grantee_user_id: string | null;
+  grantee_name?: string;
+  role: ShareRole;
+  granted_by: string | null;
   created_at: string;
 }
 
-export interface ChunkReplica {
-  replica_id: string;
-  chunk_id: string;
-  node_id: string;
-  storage_key: string;
-  replica_role: "primary" | "replica";
-  replica_status: ReplicaStatus;
-  last_verified_at: string;
-  created_at: string;
-}
-
-export interface ShareLink {
-  share_id: string;
-  file_id: string;
-  version_id: string | null;
+export interface ShareLinkInfo {
+  id: string;
+  item_id: string;
   token: string;
-  has_password?: boolean;
+  access_role: ShareRole;
+  allow_download: boolean;
+  has_password: boolean;
   expires_at: string | null;
   max_downloads: number | null;
   download_count: number;
   revoked: boolean;
-  created_by: string;
+  created_by: string | null;
   created_at: string;
 }
 
-export interface SystemEvent {
-  event_id: string;
-  event_type: string;
-  severity: EventSeverity;
-  node_id: string | null;
-  file_id: string | null;
-  duration_ms: number | null;
-  message: string;
-  metadata: Record<string, unknown>;
+export interface ItemComment {
+  id: string;
+  item_id: string;
+  author_id: string | null;
+  author_name: string;
+  author_email: string;
+  body: string;
+  resolved: boolean;
   created_at: string;
 }
 
-export interface RetrievalSample {
-  sample_id: string;
-  operation: "upload" | "download" | "recovery";
-  file_id: string | null;
-  bytes_transferred: number;
-  duration_ms: number;
-  throughput_kbps: number;
-  chunks_verified: number;
+export interface ActivityLog {
+  id: string;
+  item_id: string | null;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  details: Record<string, unknown>;
   created_at: string;
 }
 
-export interface EnrichedFile extends VaultFile {
-  versions?: FileVersion[];
-  chunk_count?: number;
-  active_replicas?: number;
-  expected_replicas?: number;
-  corrupted_replicas?: number;
-  orphaned_replicas?: number;
-  share_count?: number;
-  latest_checksum?: string;
+export interface ItemDetailsResponse {
+  item: DriveItem;
+  breadcrumbs: BreadcrumbNode[];
+  versions: ItemVersion[];
+  permissions: ItemPermission[];
+  shareLinks: ShareLinkInfo[];
+  comments: ItemComment[];
+  activity: ActivityLog[];
+  previewUrl: string | null;
+  downloadUrl: string | null;
+  inlineContent: string | null;
 }
 
-export interface ClusterSnapshot {
-  nodes: StorageNode[];
-  files: EnrichedFile[];
-  events: SystemEvent[];
-  samples: RetrievalSample[];
-  scoreBoard: NodeScoreBreakdown[];
-  summary: {
-    totalFiles: number;
-    totalVersions: number;
-    totalChunks: number;
-    totalActiveReplicas: number;
-    totalCorruptedReplicas: number;
-    totalOrphanedReplicas: number;
-    underReplicatedChunks: number;
-    logicalBytes: number;
-    physicalBytes: number;
-    replicationOverheadRatio: number;
-    activeNodes: number;
-    offlineNodes: number;
-    avgRetrievalMs: number;
-    avgThroughputKbps: number;
-    integrityRatePct: number;
-  };
-  currentUser: {
-    id: string;
-    email: string;
-    username: string;
-    isDemo: boolean;
-  };
+export interface StorageSummary {
+  usedBytes: number;
+  quotaBytes: number;
+  fileCount: number;
+  folderCount: number;
+  trashedCount: number;
+  mirroredCount: number;
+}
+
+export interface StorageCategoryStat {
+  key: string;
+  label: string;
+  bytes: number;
+  count: number;
+  color: string;
+}
+
+export interface DuplicateGroup {
+  checksum: string;
+  fileSize: number;
+  reclaimableBytes: number;
+  items: DriveItem[];
+}
+
+export interface StorageAnalyticsResponse {
+  summary: StorageSummary;
+  categories: StorageCategoryStat[];
+  largestItems: DriveItem[];
+  duplicateGroups: DuplicateGroup[];
+  vaultProtectedItems: DriveItem[];
+}
+
+export interface VaultDocPayload {
+  title: string;
+  html: string;
+  plainText: string;
+  updatedAt: string;
+  wordCount: number;
+}
+
+export interface VaultSheetTab {
+  name: string;
+  columns: string[];
+  rows: string[][];
+}
+
+export interface VaultSheetPayload {
+  title: string;
+  activeTab: number;
+  tabs: VaultSheetTab[];
+  updatedAt: string;
+}
+
+export interface VaultCodePayload {
+  language: string;
+  content: string;
+  updatedAt: string;
+}
+
+export interface UploadQueueTask {
+  id: string;
+  fileName: string;
+  fileSize: number;
+  parentId: string | null;
+  progress: number;
+  status: "queued" | "hashing" | "uploading" | "finalizing" | "done" | "error";
+  error?: string;
 }
