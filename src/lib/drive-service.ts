@@ -1632,8 +1632,8 @@ export async function getStorageAnalytics(
   const files = await enrichDriveItems(rawFiles ?? [], actor, undefined, false);
 
   const buckets: Record<string, StorageCategoryStat> = {
-    docs: { key: "docs", label: "Docs & Spreadsheets", bytes: 0, count: 0, color: "#1a73e8" },
-    media: { key: "media", label: "Images & Diagrams", bytes: 0, count: 0, color: "#d93025" },
+    docs: { key: "docs", label: "Docs & Sheets", bytes: 0, count: 0, color: "#1a73e8" },
+    media: { key: "media", label: "Images & Media", bytes: 0, count: 0, color: "#d93025" },
     av: { key: "av", label: "Video & Audio", bytes: 0, count: 0, color: "#8e24aa" },
     code: { key: "code", label: "Code & Markdown", bytes: 0, count: 0, color: "#188038" },
     archives: { key: "archives", label: "PDFs & Archives", bytes: 0, count: 0, color: "#e37400" },

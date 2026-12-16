@@ -81,11 +81,13 @@ export function FileRow({
       }`}
     >
       {/* Name */}
-      <td className="py-2.5 pl-4 pr-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <ItemIcon item={item} size="md" />
-          <div className="min-w-0 flex items-center gap-2">
-            <span className="text-[13.5px] font-medium text-[var(--ink-primary)] truncate max-w-[260px] sm:max-w-[380px]">
+      <td className="py-2.5 pl-3 sm:pl-4 pr-2 max-w-0 w-full">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <span className="shrink-0">
+            <ItemIcon item={item} size="md" />
+          </span>
+          <div className="min-w-0 flex-1 flex items-center gap-1.5 sm:gap-2">
+            <span className="text-[13.5px] font-medium text-[var(--ink-primary)] truncate">
               {item.name}
             </span>
             {item.is_shared && (
@@ -148,8 +150,8 @@ export function FileRow({
       </td>
 
       {/* Quick Hover Actions + Kebab */}
-      <td className="py-2 pl-2 pr-3 text-right whitespace-nowrap">
-        <div className="inline-flex items-center gap-0.5">
+      <td className="py-2 pl-1 pr-2 sm:pr-3 text-right whitespace-nowrap w-11 sm:w-36">
+        <div className="inline-flex items-center justify-end gap-0.5">
           <button
             type="button"
             onClick={(e) => {
@@ -157,7 +159,7 @@ export function FileRow({
               onShare(item);
             }}
             title="Share"
-            className="p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="hidden sm:inline-flex p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <Share2 className="w-3.5 h-3.5" />
           </button>
@@ -168,7 +170,7 @@ export function FileRow({
               onDownload(item);
             }}
             title={isFolder ? "Download folder as ZIP" : "Download"}
-            className="p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="hidden sm:inline-flex p-1.5 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <Download className="w-3.5 h-3.5" />
           </button>
@@ -179,7 +181,7 @@ export function FileRow({
               onToggleStar(item);
             }}
             title={item.starred ? "Remove from Starred" : "Add to Starred"}
-            className={`p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
+            className={`hidden sm:inline-flex p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${
               item.starred ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
           >

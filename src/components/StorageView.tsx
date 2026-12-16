@@ -168,14 +168,14 @@ export function StorageView({ onOpenItem, onRefreshParent }: StorageViewProps) {
           {data.categories.map((cat) => (
             <div
               key={cat.key}
-              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 space-y-1"
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 space-y-1 min-w-0"
             >
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)] min-w-0">
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: cat.color }}
                 />
-                <span className="truncate">{cat.label}</span>
+                <span className="leading-tight break-words">{cat.label}</span>
               </div>
               <div className="text-sm font-semibold font-mono text-[var(--ink-primary)]">
                 {formatBytes(cat.bytes)}

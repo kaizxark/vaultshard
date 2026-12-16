@@ -29,7 +29,7 @@ export function UploadManager({ tasks, onClearDone }: UploadManagerProps) {
   const doneCount = tasks.filter((t) => t.status === "done").length;
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-float)] overflow-hidden">
+    <div className="fixed bottom-24 lg:bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-float)] overflow-hidden">
       <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
         <div className="text-[13px] font-semibold text-[var(--ink-primary)] flex items-center gap-2">
           {activeCount > 0 ? (

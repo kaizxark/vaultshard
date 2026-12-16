@@ -145,7 +145,7 @@ export function VaultCodeEditor({
               setContent(e.target.value);
               setDirty(true);
             }}
-            className="flex-1 min-h-[400px] p-4 font-mono text-[12.5px] leading-[1.6] bg-transparent text-[var(--ink-primary)] resize-none outline-none"
+            className="flex-1 min-h-[220px] sm:min-h-[400px] p-4 font-mono text-[12.5px] leading-[1.6] bg-transparent text-[var(--ink-primary)] resize-none outline-none"
           />
         </div>
 

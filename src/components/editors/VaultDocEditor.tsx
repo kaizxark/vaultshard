@@ -205,8 +205,8 @@ export function VaultDocEditor({
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <span className="hidden sm:inline text-[var(--ink-muted)] font-mono">
+        <div className="flex items-center gap-1.5 sm:gap-2 text-xs flex-wrap">
+          <span className="text-[11px] text-[var(--ink-muted)] font-mono">
             {stats.words} words · {stats.chars} chars
           </span>
           {lastSaved && !dirty && (
@@ -255,13 +255,13 @@ export function VaultDocEditor({
       </div>
 
       {/* Document Page Canvas */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-8 flex justify-center">
+      <div className="flex-1 overflow-y-auto p-2.5 sm:p-8 flex justify-center">
         <div
           ref={editorRef}
           contentEditable={!readOnly}
           suppressContentEditableWarning
           onInput={handleInput}
-          className="vdoc-prose w-full max-w-[816px] min-h-[680px] rounded-lg bg-[var(--bg-surface)] text-[var(--ink-primary)] border border-[var(--border-hairline)] shadow-[var(--shadow-card)] px-8 sm:px-14 py-10 outline-none text-[15px]"
+          className="vdoc-prose w-full max-w-[816px] min-h-[420px] sm:min-h-[680px] rounded-lg bg-[var(--bg-surface)] text-[var(--ink-primary)] border border-[var(--border-hairline)] shadow-[var(--shadow-card)] px-4 py-6 sm:px-14 sm:py-10 outline-none text-[14.5px] sm:text-[15px]"
         />
       </div>
     </div>

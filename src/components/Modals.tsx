@@ -550,30 +550,32 @@ function ShareModalBody({
             <UserPlus className="w-4 h-4 text-[var(--accent)]" />
             <span>Add people</span>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="Enter email address (e.g. teammate@domain.com)"
-              className="flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent)]"
+              className="flex-1 min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent)]"
             />
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as ShareRole)}
-              className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--ink-primary)]"
-            >
-              <option value="viewer">Viewer</option>
-              <option value="commenter">Commenter</option>
-              <option value="editor">Editor</option>
-            </select>
-            <button
-              type="submit"
-              className="rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white hover:bg-[var(--accent-hover)]"
-            >
-              Send
-            </button>
+            <div className="flex gap-2">
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as ShareRole)}
+                className="flex-1 sm:flex-initial rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--ink-primary)]"
+              >
+                <option value="viewer">Viewer</option>
+                <option value="commenter">Commenter</option>
+                <option value="editor">Editor</option>
+              </select>
+              <button
+                type="submit"
+                className="rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-white hover:bg-[var(--accent-hover)] shrink-0"
+              >
+                Send
+              </button>
+            </div>
           </div>
         </form>
 

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Eye,
   FileCode2,
   FileSpreadsheet,
   FileText,
@@ -109,6 +110,7 @@ export function DriveWorkspace() {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [mobileFabOpen, setMobileFabOpen] = useState(false);
   const [treeExpanded, setTreeExpanded] = useState(true);
   const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(new Set());
 
@@ -527,7 +529,7 @@ export function DriveWorkspace() {
 
   return (
     <div
-      className="h-screen w-full overflow-hidden flex flex-col bg-[var(--bg-shell)] text-[var(--ink-primary)]"
+      className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[var(--bg-shell)] text-[var(--ink-primary)]"
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -599,110 +601,97 @@ export function DriveWorkspace() {
       />
 
       {/* Top Google Drive Header */}
-      <header className="h-16 px-3 sm:px-4 flex items-center justify-between gap-3 shrink-0 bg-[var(--bg-shell)]">
-        {/* Brand & Mobile Drawer Trigger */}
-        <div className="flex items-center gap-2 sm:w-[232px] shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen(true)}
-            className="lg:hidden p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
-            aria-label="Open navigation"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => navigateTo("my-drive", null)}
-            className="flex items-center gap-2.5 px-1.5 py-1 rounded-xl hover:bg-[var(--bg-hover)]/60"
-          >
-            <VaultDriveLogo />
-            <span className="text-[19px] font-medium tracking-tight text-[var(--ink-primary)]">
-              VaultShard
-            </span>
-          </button>
-        </div>
-
-        {/* Pill Search Bar */}
-        <div className="flex-1 min-w-0 max-w-2xl relative">
-          <div className="flex items-center gap-2 rounded-full bg-[var(--bg-search)] focus-within:bg-[var(--bg-surface)] focus-within:shadow-[var(--shadow-card)] border border-transparent focus-within:border-[var(--border-hairline)] px-3 sm:px-4 h-11 transition-all">
-            <Search className="w-4 h-4 text-[var(--ink-secondary)] shrink-0" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search in VaultShard Drive…"
-              className="flex-1 min-w-0 bg-transparent text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10"
-              >
-                <X className="w-4 h-4 text-[var(--ink-muted)]" />
-              </button>
-            )}
+      <header className="shrink-0 bg-[var(--bg-shell)]">
+        <div className="h-14 md:h-16 px-3 sm:px-4 flex items-center justify-between gap-2">
+          {/* Brand & Mobile Drawer Trigger */}
+          <div className="flex items-center gap-1.5 sm:gap-2 lg:w-[232px] shrink-0">
             <button
               type="button"
-              onClick={() => setShowFilters((s) => !s)}
-              title="Search filters"
-              className={`p-1.5 rounded-full transition-colors ${
-                showFilters || filterType !== "all" || filterOwner !== "all"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
-              }`}
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+              aria-label="Open navigation"
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <Menu className="w-5 h-5" />
             </button>
+            <button
+              type="button"
+              onClick={() => navigateTo("my-drive", null)}
+              className="flex items-center gap-2 px-1 py-1 rounded-xl hover:bg-[var(--bg-hover)]/60"
+            >
+              <VaultDriveLogo />
+              <span className="text-[18px] sm:text-[19px] font-medium tracking-tight text-[var(--ink-primary)]">
+                VaultShard
+              </span>
+            </button>
+          </div>
+
+          {/* Desktop/Tablet Pill Search Bar */}
+          <div className="hidden md:block flex-1 min-w-0 max-w-2xl">
+            <SearchPillBar
+              value={searchQuery}
+              onChange={setSearchQuery}
+              filtersActive={showFilters || filterType !== "all" || filterOwner !== "all"}
+              onToggleFilters={() => setShowFilters((s) => !s)}
+            />
+          </div>
+
+          {/* Right Header Controls */}
+          <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              title="Command Palette (Ctrl+K)"
+              className="hidden lg:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
+            >
+              <span>Commands</span>
+              <kbd className="font-mono text-[10px] text-[var(--ink-muted)]">Ctrl+K</kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={fetchItems}
+              title="Refresh Drive"
+              className="p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={darkMode ? "Switch to Daylight mode" : "Switch to Obsidian Dark mode"}
+              className="p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            <Link
+              href="/auth"
+              className="ml-0.5 sm:ml-1 inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 xl:pl-1.5 xl:pr-3 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              title={data?.currentUser.email || "Account"}
+            >
+              <span
+                className="w-7 h-7 rounded-full text-white text-xs font-semibold flex items-center justify-center shrink-0"
+                style={{ backgroundColor: data?.currentUser.avatarColor || "#1a73e8" }}
+              >
+                {(data?.currentUser.displayName || "D").slice(0, 1).toUpperCase()}
+              </span>
+              <span className="hidden xl:inline max-w-[110px] truncate">
+                {data?.currentUser.isDemo ? "Demo Drive" : data?.currentUser.displayName}
+              </span>
+              <LogIn className="hidden sm:block xl:hidden w-3.5 h-3.5 text-[var(--ink-muted)] mr-1" />
+            </Link>
           </div>
         </div>
 
-        {/* Right Header Controls */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            title="Command Palette (Ctrl+K)"
-            className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
-          >
-            <span>Commands</span>
-            <kbd className="font-mono text-[10px] text-[var(--ink-muted)]">Ctrl+K</kbd>
-          </button>
-
-          <button
-            type="button"
-            onClick={fetchItems}
-            title="Refresh Drive"
-            className="p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={darkMode ? "Switch to Daylight mode" : "Switch to Obsidian Dark mode"}
-            className="p-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
-          >
-            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-
-          <Link
-            href="/auth"
-            className="ml-1 inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-1.5 pr-3 py-1 text-xs font-medium hover:bg-[var(--bg-hover)]"
-            title={data?.currentUser.email || "Account"}
-          >
-            <span
-              className="w-7 h-7 rounded-full text-white text-xs font-semibold flex items-center justify-center"
-              style={{ backgroundColor: data?.currentUser.avatarColor || "#1a73e8" }}
-            >
-              {(data?.currentUser.displayName || "D").slice(0, 1).toUpperCase()}
-            </span>
-            <span className="hidden xl:inline max-w-[110px] truncate">
-              {data?.currentUser.isDemo ? "Demo Drive" : data?.currentUser.displayName}
-            </span>
-            <LogIn className="w-3.5 h-3.5 text-[var(--ink-muted)] xl:hidden" />
-          </Link>
+        {/* Dedicated Full-Width Mobile Search Row */}
+        <div className="px-3 pb-2.5 md:hidden">
+          <SearchPillBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            filtersActive={showFilters || filterType !== "all" || filterOwner !== "all"}
+            onToggleFilters={() => setShowFilters((s) => !s)}
+          />
         </div>
       </header>
 
@@ -722,6 +711,22 @@ export function DriveWorkspace() {
           }`}
         >
           <div className="space-y-3 overflow-y-auto pr-1">
+            {/* Mobile Drawer Close Row */}
+            <div className="lg:hidden flex items-center justify-between pb-1 border-b border-[var(--border-hairline)]">
+              <div className="flex items-center gap-2">
+                <VaultDriveLogo />
+                <span className="text-base font-semibold">VaultShard</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                className="p-1.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+                aria-label="Close navigation"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
             {/* + New FAB & Menu */}
             <div className="relative">
               <button
@@ -950,9 +955,9 @@ export function DriveWorkspace() {
           )}
 
           {/* View Header + Breadcrumbs / In-Place Selection Toolbar (zero layout shift!) */}
-          <div className="px-4 sm:px-6 min-h-[56px] py-2 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="px-3 sm:px-6 min-h-[56px] py-2 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 shrink-0">
             {selectedItems.length > 0 && view !== "storage" ? (
-              <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-3 py-1 text-xs">
+              <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2 rounded-2xl md:rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] px-3 py-1.5 text-xs">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -962,7 +967,9 @@ export function DriveWorkspace() {
                   >
                     <X className="w-4 h-4" />
                   </button>
-                  <span className="font-semibold">{selectedItems.length} selected</span>
+                  <span className="font-semibold whitespace-nowrap">
+                    {selectedItems.length} selected
+                  </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
@@ -983,6 +990,13 @@ export function DriveWorkspace() {
                     <>
                       {selectedItems.length === 1 && (
                         <ActionPill
+                          icon={<Eye className="w-3.5 h-3.5 text-[var(--accent)]" />}
+                          label="Open"
+                          onClick={() => handleOpenItem(selectedItems[0])}
+                        />
+                      )}
+                      {selectedItems.length === 1 && (
+                        <ActionPill
                           icon={<Share2 className="w-3.5 h-3.5" />}
                           label="Share"
                           onClick={() => setShareItem(selectedItems[0])}
@@ -990,7 +1004,7 @@ export function DriveWorkspace() {
                       )}
                       <ActionPill
                         icon={<Download className="w-3.5 h-3.5" />}
-                        label={selectedItems.length > 1 ? "Download ZIP" : "Download"}
+                        label={selectedItems.length > 1 ? "ZIP" : "Get"}
                         onClick={() => handleDownloadItems(selectedItems)}
                       />
                       <ActionPill
@@ -1014,7 +1028,7 @@ export function DriveWorkspace() {
               </div>
             ) : (
               /* Breadcrumb Trail */
-              <div className="flex items-center gap-1 flex-wrap min-w-0">
+              <div className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1">
                 {activeBreadcrumbs.map((crumb, idx) => {
                   const isLast = idx === activeBreadcrumbs.length - 1;
                   return (
@@ -1047,7 +1061,11 @@ export function DriveWorkspace() {
                             handleDropOnFolderId(e, crumb.id);
                           }
                         }}
-                        className={`px-2.5 py-1 rounded-full text-[15px] sm:text-[17px] transition-colors truncate max-w-[200px] ${
+                        className={`px-2 py-1 rounded-full text-[15px] sm:text-[17px] transition-colors whitespace-nowrap ${
+                          activeBreadcrumbs.length === 1
+                            ? "truncate max-w-full"
+                            : "truncate max-w-[160px] sm:max-w-[240px]"
+                        } ${
                           isLast
                             ? "font-semibold text-[var(--ink-primary)]"
                             : "font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
@@ -1061,9 +1079,13 @@ export function DriveWorkspace() {
               </div>
             )}
 
-            {/* View Controls */}
+            {/* View Controls (hidden on mobile while multi-select bar is active to prevent crowding) */}
             {view !== "storage" && (
-              <div className="flex items-center gap-1.5 text-xs">
+              <div
+                className={`items-center gap-1.5 text-xs shrink-0 ${
+                  selectedItems.length > 0 ? "hidden md:flex" : "flex"
+                }`}
+              >
                 {view === "trash" && items.length > 0 && (
                   <button
                     type="button"
@@ -1238,14 +1260,16 @@ export function DriveWorkspace() {
                 )}
               </div>
             ) : (
-              <table className="w-full text-left border-collapse">
+              <table className="w-full table-fixed text-left border-collapse">
                 <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] text-xs font-semibold text-[var(--ink-secondary)]">
                   <tr>
-                    <th className="py-2.5 pl-4 pr-3">Name</th>
-                    <th className="hidden md:table-cell py-2.5 px-3">Owner</th>
-                    <th className="hidden sm:table-cell py-2.5 px-3">Modified</th>
-                    <th className="hidden lg:table-cell py-2.5 px-3">Size</th>
-                    <th className="py-2.5 pl-2 pr-4 text-right">Actions</th>
+                    <th className="py-2.5 pl-3 sm:pl-4 pr-2 w-auto">Name</th>
+                    <th className="hidden md:table-cell py-2.5 px-3 w-40">Owner</th>
+                    <th className="hidden sm:table-cell py-2.5 px-3 w-28">Modified</th>
+                    <th className="hidden lg:table-cell py-2.5 px-3 w-24">Size</th>
+                    <th className="py-2.5 pl-1 pr-2 sm:pr-4 text-right w-11 sm:w-36">
+                      <span className="sr-only sm:not-sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1272,17 +1296,96 @@ export function DriveWorkspace() {
           </div>
         </main>
 
-        {/* Details / Activity / Comments / Versions Drawer */}
+        {/* Details / Activity / Comments / Versions Drawer (Slide-over on mobile, docked on md+) */}
         {detailsItem && view !== "storage" && (
-          <div className="hidden md:block rounded-2xl border border-[var(--border-hairline)] overflow-hidden shadow-[var(--shadow-card)]">
-            <DetailsDrawer
-              item={detailsItem}
-              onClose={() => setDetailsItem(null)}
-              onShare={(it) => setShareItem(it)}
-              onRefresh={fetchItems}
-            />
+          <div
+            onClick={() => setDetailsItem(null)}
+            className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px] md:static md:inset-auto md:z-auto md:bg-transparent md:backdrop-blur-none md:rounded-2xl md:border md:border-[var(--border-hairline)] md:overflow-hidden md:shadow-[var(--shadow-card)]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm md:w-auto h-full shadow-2xl md:shadow-none"
+            >
+              <DetailsDrawer
+                item={detailsItem}
+                onClose={() => setDetailsItem(null)}
+                onShare={(it) => setShareItem(it)}
+                onRefresh={fetchItems}
+              />
+            </div>
           </div>
         )}
+      </div>
+
+      {/* Mobile Floating "+ New" Action Button */}
+      <div className="lg:hidden fixed bottom-5 right-5 z-30">
+        {mobileFabOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-30 bg-black/25"
+              onClick={() => setMobileFabOpen(false)}
+            />
+            <div className="absolute right-0 bottom-16 z-40 w-60 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 shadow-[var(--shadow-float)] text-[13px]">
+              <NewMenuBtn
+                icon={<FolderPlus className="w-4 h-4 text-[var(--ink-secondary)]" />}
+                label="New folder"
+                onClick={() => {
+                  setMobileFabOpen(false);
+                  setNewFolderOpen(true);
+                }}
+              />
+              <NewMenuBtn
+                icon={<Upload className="w-4 h-4 text-[var(--ink-secondary)]" />}
+                label="File upload"
+                onClick={() => {
+                  setMobileFabOpen(false);
+                  fileInputRef.current?.click();
+                }}
+              />
+              <NewMenuBtn
+                icon={<FolderUp className="w-4 h-4 text-[var(--ink-secondary)]" />}
+                label="Folder upload"
+                onClick={() => {
+                  setMobileFabOpen(false);
+                  folderInputRef.current?.click();
+                }}
+              />
+              <div className="my-1.5 h-px bg-[var(--border-hairline)]" />
+              <NewMenuBtn
+                icon={<FileText className="w-4 h-4 text-[#1a73e8]" />}
+                label="VaultDoc"
+                onClick={() => {
+                  setMobileFabOpen(false);
+                  setNewDocKind("doc");
+                }}
+              />
+              <NewMenuBtn
+                icon={<FileSpreadsheet className="w-4 h-4 text-[#188038]" />}
+                label="VaultSheet"
+                onClick={() => {
+                  setMobileFabOpen(false);
+                  setNewDocKind("sheet");
+                }}
+              />
+              <NewMenuBtn
+                icon={<FileCode2 className="w-4 h-4 text-[#8e24aa]" />}
+                label="VaultCode / Markdown"
+                onClick={() => {
+                  setMobileFabOpen(false);
+                  setNewDocKind("code");
+                }}
+              />
+            </div>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => setMobileFabOpen((o) => !o)}
+          aria-label="Create or upload"
+          className="w-14 h-14 rounded-2xl bg-[var(--accent)] text-white shadow-[var(--shadow-float)] flex items-center justify-center hover:bg-[var(--accent-hover)] active:scale-95 transition-transform"
+        >
+          <Plus className={`w-6 h-6 transition-transform ${mobileFabOpen ? "rotate-45" : ""}`} />
+        </button>
       </div>
 
       {/* Modals, Preview, Palette, Context Menu, Upload Queue, Toasts */}
@@ -1610,6 +1713,53 @@ function SidebarFolderTree({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function SearchPillBar({
+  value,
+  onChange,
+  filtersActive,
+  onToggleFilters,
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  filtersActive: boolean;
+  onToggleFilters: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 rounded-full bg-[var(--bg-search)] focus-within:bg-[var(--bg-surface)] focus-within:shadow-[var(--shadow-card)] border border-transparent focus-within:border-[var(--border-hairline)] px-3.5 sm:px-4 h-10 sm:h-11 transition-all">
+      <Search className="w-4 h-4 text-[var(--ink-secondary)] shrink-0" />
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Search in VaultShard Drive…"
+        className="flex-1 min-w-0 bg-transparent text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]"
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="Clear search"
+          className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+        >
+          <X className="w-4 h-4 text-[var(--ink-muted)]" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onToggleFilters}
+        title="Search filters"
+        className={`p-1.5 rounded-full transition-colors shrink-0 ${
+          filtersActive
+            ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+            : "hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+        }`}
+      >
+        <SlidersHorizontal className="w-4 h-4" />
+      </button>
     </div>
   );
 }

@@ -201,7 +201,7 @@ function DetailsDrawerBody({
   }
 
   return (
-    <aside className="w-full sm:w-84 shrink-0 border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full overflow-hidden">
+    <aside className="w-full md:w-84 shrink-0 border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full overflow-hidden">
       {/* Header */}
       <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">

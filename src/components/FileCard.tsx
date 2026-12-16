@@ -103,7 +103,7 @@ export function FileCard({
               onContextMenu(e, item);
             }}
             aria-label="More actions"
-            className="p-1 rounded-full opacity-0 group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
+            className="p-1.5 rounded-full opacity-100 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 text-[var(--ink-secondary)]"
           >
             <MoreVertical className="w-4 h-4" />
           </button>

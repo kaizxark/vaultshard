@@ -154,32 +154,34 @@ function PreviewModalBody({
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/88 backdrop-blur-sm flex flex-col">
       {/* Top Bar */}
-      <header className="h-14 px-4 bg-slate-900/90 border-b border-white/10 text-white flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 px-2.5 sm:px-4 bg-slate-900/90 border-b border-white/10 text-white flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-full hover:bg-white/10"
+            className="p-2 rounded-full hover:bg-white/10 shrink-0"
             aria-label="Close preview"
           >
             <X className="w-5 h-5" />
           </button>
-          <ItemIcon item={activeItem} size="sm" />
-          <div className="min-w-0">
+          <span className="shrink-0">
+            <ItemIcon item={activeItem} size="sm" />
+          </span>
+          <div className="min-w-0 flex-1">
             <div className="text-sm font-medium truncate">{activeItem.name}</div>
-            <div className="text-[11px] text-white/60 font-mono">
+            <div className="text-[11px] text-white/60 font-mono whitespace-nowrap truncate">
               v{activeItem.current_version} · {formatBytes(activeItem.size_bytes)}
               {readOnly ? " · Read-only" : ""}
             </div>
           </div>
           {saveToast && (
-            <span className="ml-2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-3 py-0.5 text-xs font-medium">
+            <span className="hidden sm:inline-flex ml-2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-3 py-0.5 text-xs font-medium shrink-0">
               {saveToast}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {kind === "image" && (
             <div className="hidden sm:flex items-center gap-1 mr-2 bg-white/10 rounded-full px-2 py-1">
               <button
@@ -213,11 +215,15 @@ function PreviewModalBody({
           <button
             type="button"
             onClick={() => setShowComments((s) => !s)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-white/10 ${
+            aria-label={`Comments (${details?.comments.length ?? 0})`}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 text-xs font-medium hover:bg-white/10 ${
               showComments ? "bg-white/15" : ""
             }`}
           >
             <MessageSquare className="w-4 h-4" />
+            <span className="sm:hidden font-mono text-[11px]">
+              {details?.comments.length ?? 0}
+            </span>
             <span className="hidden sm:inline">
               Comments ({details?.comments.length ?? 0})
             </span>
@@ -250,10 +256,10 @@ function PreviewModalBody({
             <button
               type="button"
               onClick={() => onShare(activeItem)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#0b57d0] hover:bg-[#1a73e8] px-3.5 py-1.5 text-xs font-medium text-white ml-1"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#0b57d0] hover:bg-[#1a73e8] px-3 sm:px-3.5 py-1.5 text-xs font-medium text-white ml-0.5 sm:ml-1"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>Share</span>
+              <span className="hidden sm:inline">Share</span>
             </button>
           )}
         </div>
@@ -373,11 +379,19 @@ function PreviewModalBody({
           )}
         </div>
 
-        {/* Slide-out Comments Sidebar */}
+        {/* Slide-out Comments Sidebar (overlay sheet on <lg, docked sidebar on lg+) */}
         {showComments && (
-          <aside className="w-80 bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] flex flex-col shrink-0">
-            <div className="px-4 py-3 border-b border-[var(--border-hairline)] font-semibold text-sm text-[var(--ink-primary)]">
-              Comments
+          <aside className="fixed inset-0 z-30 lg:static lg:inset-auto lg:z-auto lg:w-80 bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] flex flex-col shrink-0">
+            <div className="px-4 py-3 border-b border-[var(--border-hairline)] font-semibold text-sm text-[var(--ink-primary)] flex items-center justify-between">
+              <span>Comments ({details?.comments.length ?? 0})</span>
+              <button
+                type="button"
+                onClick={() => setShowComments(false)}
+                className="lg:hidden p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--ink-secondary)]"
+                aria-label="Close comments"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
               {(details?.comments ?? []).length === 0 ? (
